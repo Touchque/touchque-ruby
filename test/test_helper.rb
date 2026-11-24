@@ -75,7 +75,6 @@ module TestSupport
     def calls = get("/__test/calls")
     def last_call = calls.last
     def last_check = get("/__test/last-check")
-    def last_device_risk_search = get("/__test/last-device-risk-search")
   end
 end
 

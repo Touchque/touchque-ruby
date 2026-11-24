@@ -39,8 +39,9 @@ module Touchque
       # on any error, ask as usual. A critical action always asks.
       # max_age_seconds: your own limit on how long ago the last phone approval in this
       # browser may be (0 = always ask). context: for your Touchque Actions only.
-      # device_risk_request_id: the page's identification (deviceRisk.identify), or device_risk:
-      # the page's report (deviceRisk.collect); a device signal is never silent.
+      # device_risk_request_id: the Touchque Device Risk identification (from the Device Risk
+      # SDK's tag or identify call); optional. Or device_risk: the page's report, relayed
+      # untouched. A device signal is never silent.
       def check(external_username, type: nil, client_ip: nil, user_agent: nil, browser_proof: nil,
                 client_signals: nil, max_age_seconds: nil, context: nil, device_risk: nil, device_risk_request_id: nil)
         raise ConfigError, "risk.check() needs the user (external_username)" if external_username.to_s.empty?

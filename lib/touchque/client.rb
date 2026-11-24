@@ -16,7 +16,7 @@ module Touchque
     MISSING_KEYS = "Set TQ_API_KEY and TQ_API_SECRET (or pass api_key: and api_secret:)."
 
     attr_reader :auth, :login, :webauthn, :webhook, :offline, :action_types, :actions, :risk, :recovery,
-                :assist, :agents, :identity, :mobile, :qr_pairings, :device_risk, :safe_guard
+                :assist, :agents, :identity, :mobile, :qr_pairings, :safe_guard
 
     # Anything left nil falls back to the environment: TQ_API_KEY, TQ_API_SECRET and
     # TQ_API_URL (default https://api.touchque.com). +timeout+ is seconds per request.
@@ -43,7 +43,6 @@ module Touchque
       @identity = Resources::Identity.new(@http)
       @mobile = Resources::Mobile.new(@http)
       @qr_pairings = Resources::QrPairings.new(@http)
-      @device_risk = Resources::DeviceRisk.new(@http)
       @safe_guard = Resources::SafeGuard.new(@http)
     end
 

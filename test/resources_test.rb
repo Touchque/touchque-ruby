@@ -42,6 +42,13 @@ class ResourcesTest < FakeApiTest
     assert_equal({ "forgotten" => 1 }, tq.risk.forget_browsers(USER, thumbprint: @thumbprint))
   end
 
+  # The bridge to Touchque Device Risk: the page's identification goes through untouched.
+  def test_risk_check_carries_the_device_risk_identification
+    api.link("ayse@acme.com")
+    assert tq.risk.check("ayse@acme.com", device_risk_request_id: "dre_aaaaaaaaaaaaaaaaaaaaaa", device_risk: "REPORT")["prompt"]
+    assert_equal({ "externalUsername" => "ayse@acme.com", "deviceRisk" => "REPORT", "deviceRiskRequestId" => "dre_aaaaaaaaaaaaaaaaaaaaaa" }, api.last_check)
+  end
+
   def test_silent_sign_in_through_the_guard
     api.opts(silent: true)
     res = guard(@proof, true)
@@ -265,7 +272,9 @@ class ResourcesTest < FakeApiTest
     api.link("vpn@example.com")
     now = Time.now
     step = now.to_i / 30
-    v = tq.offline.totp_verifiers(%w[vpn@example.com nobody@example.com], from_step: step - 1, steps: 4)
+    v = tq.offline.totp_verifiers(%w[vpn@example.com nobody@example.com], scope: { "id" => "acme", "name" => "Acme" }, from_step: step - 1, steps: 4)
+    assert_equal 1, v["digestsPerStep"]
+    assert_equal({ "id" => "acme", "name" => "Acme" }, v["scope"])
     assert_equal ["vpn@example.com"], v["users"].map { |u| u["externalUsername"] }
     user = v["users"][0]
     assert_equal step, Touchque::Resources::Offline.match_totp_verifier(v, user, "k7p-2qxa", at: now)
@@ -273,7 +282,111 @@ class ResourcesTest < FakeApiTest
     assert_nil Touchque::Resources::Offline.match_totp_verifier(v, user, "K7P2QXA", at: now + 3600)
     assert_nil Touchque::Resources::Offline.match_totp_verifier(v, user, "K7P2QX1", at: now)
     api.opts(outageVerifiersDisabled: true)
-    assert_raises(Touchque::APIError) { tq.offline.totp_verifiers(["vpn@example.com"]) }
+    assert_raises(Touchque::APIError) { tq.offline.totp_verifiers(["vpn@example.com"], scope: { "id" => "acme", "name" => "Acme" }) }
+  end
+
+  def test_offline_challenge_compact_qr_for_a_terminal
+    ch = tq.offline.challenge(USER, qr_format: "compact", include_qr_terminal: true)
+    assert_equal({ "externalUsername" => USER, "type" => "LOGIN", "qrFormat" => "compact", "includeQrTerminal" => true }, api.last_call["body"])
+    assert ch["qr"].start_with?("TQ3:")
+    assert_equal "compact", ch["qrFormat"]
+    assert_includes ch["qrTerminal"], "\n"
+
+    standard = tq.offline.challenge(USER)
+    assert_equal({ "externalUsername" => USER, "type" => "LOGIN" }, api.last_call["body"])
+    assert standard["qr"].start_with?("TQ2.")
+    assert_equal "standard", standard["qrFormat"]
+    refute standard.key?("qrTerminal")
+  end
+
+  # The shared fake answers 1,000 iterations, and the code of slot i is "ABCDEFGH" + two alphabet characters from i.
+  def fake_device_code(index)
+    a = Touchque::Resources::Offline::ALPHABET
+    "ABCDEFGH#{a[index % 32]}#{a[(index / 32) % 32]}"
+  end
+
+  def last_body_to(path)
+    api.calls.select { |c| c["path"] == path }.last["body"]
+  end
+
+  def test_offline_device_packs_issue_check_report_revoke
+    offline = Touchque::Resources::Offline
+    scope = { "id" => "pc-0f1e2d3c4b5a6978", "name" => "LAPTOP-JANE" }
+    pack = tq.offline.issue_device_pack(USER, scope: scope, account: "ACME\\jane", count: 3)
+    assert_equal({ "externalUsername" => USER, "scope" => scope, "account" => "ACME\\jane", "count" => 3 }, last_body_to("/offline/device-packs"))
+    assert_equal [1, 2, 3], pack["slots"].map { |s| s["index"] }
+    assert_equal ["0123456789abcdef", 10, 1000, "TQ4:SLOT1"], [pack["scope"]["epoch"], pack["codeLength"], pack["kdf"]["iterations"], pack["slots"][0]["qr"]]
+    assert offline.verify_device_code(pack["kdf"], pack["slots"][0], offline.format_device_code(fake_device_code(1)).downcase)
+    refute offline.verify_device_code(pack["kdf"], pack["slots"][0], fake_device_code(2))
+    assert offline.verify_device_code(pack["kdf"], pack["slots"][1], fake_device_code(2))
+    # The next pack continues the indexes.
+    again = tq.offline.issue_device_pack(USER, scope: { id: scope["id"], name: scope["name"] }, account: "ACME\\jane", count: 2, valid_days: 7)
+    assert_equal [4, 5], again["slots"].map { |s| s["index"] }
+    assert_equal 7, last_body_to("/offline/device-packs")["validDays"]
+
+    at = Time.new(2026, 11, 12, 11, 30, 0, "+03:00")
+    report = tq.offline.report_device_pack_use(scope["id"], USER, [{ "index" => 1, "at" => at }, { index: 99, at: "2026-11-12T08:30:00.000Z" }])
+    assert_equal({ "recorded" => 1, "ignored" => 1 }, report)
+    assert_equal({ "scopeId" => scope["id"], "externalUsername" => USER, "used" => [{ "index" => 1, "at" => "2026-11-12T08:30:00.000Z" }, { "index" => 99, "at" => "2026-11-12T08:30:00.000Z" }] },
+                 last_body_to("/offline/device-packs/report"))
+    assert_equal "+03:00", at.strftime("%:z") # the caller's Time is not changed
+    assert_equal 404, assert_raises(Touchque::APIError) { tq.offline.report_device_pack_use("pc-other", USER, [{ "index" => 1, "at" => at }]) }.status
+
+    assert_equal({ "revoked" => 1 }, tq.offline.revoke_device_scope(scope["id"], reason: "lost"))
+    assert_equal({ "scopeId" => scope["id"], "reason" => "lost" }, last_body_to("/offline/device-packs/revoke"))
+    assert_equal 409, assert_raises(Touchque::APIError) { tq.offline.issue_device_pack(USER, scope: scope, account: "ACME\\jane") }.status
+    assert_equal 404, assert_raises(Touchque::APIError) { tq.offline.issue_device_pack("nobody@acme.com", scope: scope, account: "ACME\\nobody") }.status
+    api.opts(devicePacksDisabled: true)
+    assert_equal 403, assert_raises(Touchque::APIError) { tq.offline.issue_device_pack(USER, scope: { "id" => "pc-2", "name" => "KIOSK" }, account: "kiosk") }.status
+  end
+
+  def test_offline_device_code_vectors
+    offline = Touchque::Resources::Offline
+    fx = TestSupport.fixture("offline-device-vectors.json")
+    fx["normalize"].each do |c|
+      got = offline.normalize_device_code(c["input"])
+      c["expected"].nil? ? assert_nil(got, c["input"]) : assert_equal(c["expected"], got, c["input"])
+    end
+    fx["codes"].each { |c| assert_equal c["expectedCode"], offline.normalize_device_code(c["expectedCode"]) }
+    assert_equal fx["slotQr"]["expectedFormatted"], offline.format_device_code(fx["slotQr"]["expectedCode"])
+    assert_equal "5KMY9-TPZAQ", offline.format_device_code(" 5kmy9 tpzaq\n")
+    assert_equal [nil, nil, nil], [offline.normalize_device_code(nil), offline.normalize_device_code("5KMY9-TPZAQ1"), offline.format_device_code("5KMY9-TPZA")]
+
+    d = fx["digest"]
+    slot = { "index" => d["index"], "salt" => [[d["saltHex"]].pack("H*")].pack("m0"), "digest" => [[d["expectedDigestHex"]].pack("H*")].pack("m0") }
+    assert offline.verify_device_code(d["kdf"], slot, d["code"])
+    assert offline.verify_device_code(d["kdf"], slot, fx["slotQr"]["expectedFormatted"].downcase)
+    refute offline.verify_device_code(d["kdf"], slot, "PDG4MSATZB") # another slot's code
+    refute offline.verify_device_code(d["kdf"], slot.merge("index" => d["index"] + 1), d["code"]) # the index is in the salt
+    refute offline.verify_device_code(d["kdf"].merge("name" => "scrypt"), slot, d["code"])
+    refute offline.verify_device_code(d["kdf"].merge("length" => 32), slot, d["code"])
+    refute offline.verify_device_code(d["kdf"], slot.merge("salt" => "not base64!"), d["code"])
+  end
+
+  def test_offline_device_code_refuses_a_malformed_code_without_computing
+    # A billion iterations would take minutes: an answer in time means nothing was computed.
+    slow = { "name" => "pbkdf2-sha256", "iterations" => 1_000_000_000, "length" => 16 }
+    zero = ["\0" * 16].pack("m0")
+    slot = { "index" => 7, "salt" => zero, "digest" => zero }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["", "5KMY9TPZA", "5KMY9TPZAQ1", "ABCDEFGHI0", "ABCDEFGHIO", "5KMY9_TPZAQ", "5KMY9TPZAÉ", "5KMY9TPZA\xFF".b, nil].each do |typed|
+      refute Touchque::Resources::Offline.verify_device_code(slow, slot, typed), typed.inspect
+    end
+    assert Process.clock_gettime(Process::CLOCK_MONOTONIC) - started < 1
+  end
+
+  def test_match_totp_verifier_two_digests_a_step_when_digests_per_step_is_absent
+    salt = "\x07".b * 16
+    from = 1000
+    h = ->(code, step) { OpenSSL::KDF.pbkdf2_hmac(code, salt: salt + ":#{step}", iterations: 10, length: 4, hash: "sha256") }
+    parts = (from...from + 4).map { |s| h.call("AAAAAA2", s) + h.call("BBBBBB2", s) }.join
+    v = { "stepSeconds" => 30, "fromStep" => from, "steps" => 4, "notAfterStep" => from + 3, "kdf" => { "name" => "pbkdf2-sha256", "iterations" => 10, "length" => 4 }, "users" => [] }
+    user = { "externalUsername" => "a@b.com", "fromStep" => from, "salt" => [salt].pack("m0"), "digests" => [parts].pack("m0") }
+    at = Time.at((from + 1) * 30 + 5)
+    m = Touchque::Resources::Offline
+    assert_equal from + 1, m.match_totp_verifier(v, user, "aaa-aaa2", at: at)
+    assert_equal from + 1, m.match_totp_verifier(v, user, "BBBBBB2", at: at)
+    assert_nil m.match_totp_verifier(v, user, "CCCCCC2", at: at)
   end
 
   def resource(headers)
