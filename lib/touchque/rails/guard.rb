@@ -26,6 +26,16 @@ module Touchque
     # Every answer of 400 and above carries X-Touchque-State (and X-Touchque-Reason when the
     # step has a reason).
     #
+    # The page's Device risk identification is forwarded by itself: params[:touchque_request_id]
+    # (the field the Device risk tag fills, in a form or a JSON body) first, then the
+    # X-Touchque-Device header (@touchque/web sends it), as it came, on a new attempt (the push
+    # and the silent check; polls send nothing). device_risk: false forwards nothing; a proc run
+    # in the controller, or a method name, is your own source. device_risk_required: true (this
+    # action's pages always carry the tag) sends a request without one as "" (measured only).
+    # passkey_capable: true when your page runs the passkey step (@touchque/web with the Rack
+    # relay mounted): when the risk check asks for a phishing-resistant approval and the user has
+    # a passkey, the step is the passkey instead of a push.
+    #
     # error_body: your own error shape for every answer of 400 and above (never a 202 step,
     # never an approval): a proc run in the controller, or a method name, given the refusal
     # ({ status:, code:, message:, touchque: }, with a copy of the step). What it encodes to
@@ -46,14 +56,18 @@ module Touchque
 
       module ClassMethods
         def require_touchque(action, user: nil, details: nil, reference_id: nil, context: nil, silent_sign_in: false, enroll: true,
-                             error_body: nil, **filter_options)
+                             error_body: nil, device_risk: nil, device_risk_required: false, passkey_capable: false, **filter_options)
           Touchque::Guard.assert_silent_sign_in!(silent_sign_in, "require_touchque")
           unless error_body.nil? || error_body.is_a?(Symbol) || error_body.respond_to?(:call)
             raise ArgumentError, "require_touchque: error_body must be a proc, a method name or respond to call."
           end
+          unless device_risk.nil? || device_risk == false || device_risk.is_a?(Symbol) || device_risk.respond_to?(:call)
+            raise ArgumentError, "require_touchque: device_risk must be false, a proc or a method name."
+          end
 
           options = { user: user, details: details, reference_id: reference_id, context: context, silent_sign_in: silent_sign_in,
-                      enroll: enroll, error_body: error_body }
+                      enroll: enroll, error_body: error_body, device_risk: device_risk, device_risk_required: device_risk_required == true,
+                      passkey_capable: passkey_capable == true }
           before_action(**filter_options) { touchque_guard!(action, options) }
         end
       end
@@ -81,7 +95,13 @@ module Touchque
                      ip: request.remote_ip, user_agent: request.user_agent, token: input[:token], offline: input[:offline],
                      code: input[:code], code_type: input[:code_type], enroll: options[:enroll],
                      browser_proof: Touchque::Guard.silent_on?(silent) ? header.call(Touchque::Guard::BROWSER_HEADER) : nil,
-                     silent_sign_in: silent, context: touchque_value(options[:context])
+                     silent_sign_in: silent, context: touchque_value(options[:context]),
+                     device_risk: Touchque::Guard.device_risk_input(
+                       options[:device_risk], options[:device_risk_required],
+                       -> { [Touchque::Guard.device_risk_field(params), input[:device_risk]] },
+                       call: ->(source) { source.is_a?(Proc) || source.is_a?(Symbol) ? touchque_value(source) : source.call(request) }
+                     ),
+                     passkey_capable: options[:passkey_capable]
                    )
                  end
         if result[:approved]

@@ -160,6 +160,24 @@ class ContractTest < FakeApiTest
     assert(tq.action_types.list.any? { |x| x["type"] == "EXPORT" })
   end
 
+  def test_action_types_define_sends_the_category
+    category = ->(type) { tq.action_types.list.find { |x| x["type"] == type }["category"] }
+    assert_equal "data_access", tq.action_types.define("EXPORT_CAT", name: "Export data", category: "data_access")["category"]
+    assert_equal "data_access", api.last_call["body"]["category"]
+    assert_equal "data_access", category.call("EXPORT_CAT")
+    tq.action_types.define("EXPORT_CAT", name: "Export data", category: :payment)
+    assert_equal "payment", api.last_call["body"]["category"]
+    tq.action_types.define("EXPORT_CAT", name: "Export data")
+    refute api.last_call["body"].key?("category"), "left out keeps the category"
+    assert_equal "payment", category.call("EXPORT_CAT")
+    error = assert_raises(Touchque::APIError) { tq.action_types.define("EXPORT_CAT", category: "shopping") }
+    assert_equal [400, "invalid_request", "category"], [error.status, error.code, error.field]
+    tq.action_types.define("EXPORT_CAT", name: "Export data", category: nil)
+    assert api.last_call["body"].key?("category"), "nil is sent as null: it clears the category"
+    assert_nil api.last_call["body"]["category"]
+    assert_nil category.call("EXPORT_CAT")
+  end
+
   def test_guard_full_flow
     api.link("guard@acme.com")
     api.opts(numberMatch: true)
@@ -711,5 +729,105 @@ class ContractTest < FakeApiTest
     none = Touchque::Guard.run(client, "ttl@acme.com", "LOGIN")
     refute step(none)["enroll"].key?("expiresAt")
     refute Touchque::Guard.status_poll?(client, "ttl@acme.com", "LOGIN", token: token(none))
+  end
+
+  # ── The risk-fit contract (same scenarios as the Node SDK's riskFit.contract tests) ──
+
+  RF_USER = "jane@acme.com"
+  LONG_ID = "dre_#{"z" * 90}"
+
+  def test_the_pages_identification_goes_whenever_it_is_a_string_empty_as_it_is_a_long_one_cut
+    api.link(RF_USER)
+    sent = tq.login.request(RF_USER, device_risk_request_id: "")
+    assert_equal({ "externalUsername" => RF_USER, "type" => "LOGIN", "deviceRiskRequestId" => "" }, api.last_body("/login/request"))
+    assert_equal ["low", ""], [sent["riskLevel"], api.requests.last["deviceRiskRequestId"]]
+    tq.login.request(RF_USER, device_risk_request_id: LONG_ID)
+    assert_equal LONG_ID[0, 64], api.requests.last["deviceRiskRequestId"]
+    [nil, 42, ["dre_x"]].each do |value|
+      tq.login.request(RF_USER, device_risk_request_id: value)
+      assert_equal({ "externalUsername" => RF_USER, "type" => "LOGIN" }, api.last_body("/login/request"))
+    end
+    tq.risk.check(RF_USER, device_risk_request_id: "")
+    assert_equal({ "externalUsername" => RF_USER, "deviceRiskRequestId" => "" }, api.last_check)
+    tq.risk.check(RF_USER, device_risk_request_id: LONG_ID)
+    assert_equal LONG_ID[0, 64], api.last_check["deviceRiskRequestId"]
+  end
+
+  def test_the_silent_checks_correlation_id_links_the_push_that_follows_and_a_made_up_one_is_ignored
+    api.link(RF_USER)
+    risk = tq.risk.check(RF_USER, browser_proof: "p")
+    assert risk["prompt"]
+    assert_match(/\A[A-Za-z0-9._:-]{8,128}\z/, risk["correlationId"])
+    tq.login.request(RF_USER, parent_correlation_id: risk["correlationId"], passkey_capable: true)
+    assert_equal({ "externalUsername" => RF_USER, "type" => "LOGIN", "parentCorrelationId" => risk["correlationId"], "passkeyCapable" => true },
+                 api.last_body("/login/request"))
+    assert_equal [risk["correlationId"], true], api.requests.last.values_at("parentCorrelationId", "passkeyCapable")
+    tq.login.request(RF_USER, parent_correlation_id: "not-one-of-mine-0001", passkey_capable: "yes")
+    assert_equal({ "externalUsername" => RF_USER, "type" => "LOGIN", "parentCorrelationId" => "not-one-of-mine-0001" }, api.last_body("/login/request"))
+    assert_equal [nil, false], api.requests.last.values_at("parentCorrelationId", "passkeyCapable")
+    # Another user's check does not link this user's push.
+    api.link("bob@acme.com")
+    bobs = tq.risk.check("bob@acme.com")
+    tq.login.request(RF_USER, parent_correlation_id: bobs["correlationId"])
+    assert_nil api.requests.last["parentCorrelationId"]
+    # requestedBy and riskPolicy are Touchque's own platform's: the SDK has no way to send them.
+    assert_raises(ArgumentError) { tq.login.request(RF_USER, requested_by: { kind: "system" }) }
+  end
+
+  def test_verify_passes_the_new_fields_on
+    api.link(RF_USER)
+    tq.login.verify(RF_USER, timeout: 10, device_risk_request_id: "", parent_correlation_id: "rc-12345678", passkey_capable: true) { |c| api.approve(c["requestId"]) }
+    assert_equal({ "externalUsername" => RF_USER, "type" => "LOGIN", "deviceRiskRequestId" => "", "parentCorrelationId" => "rc-12345678",
+                   "passkeyCapable" => true }, api.last_body("/login/request"))
+  end
+
+  def test_risk_level_is_on_the_answer_and_on_the_status
+    api.link(RF_USER)
+    api.opts(riskLevel: "high")
+    sent = tq.login.request(RF_USER)
+    assert_equal ["high", "high"], [sent["riskLevel"], tq.login.status(sent["requestId"])["riskLevel"]]
+  end
+
+  def test_no_verdict_refuses_the_push_retryably_and_the_silent_check_asks
+    api.link(RF_USER)
+    api.opts(riskUnavailable: true)
+    err = assert_raises(Touchque::RiskUnavailableError) { tq.login.request(RF_USER) }
+    assert_kind_of Touchque::APIError, err
+    assert_equal [503, Touchque::ErrorCodes::RISK_UNAVAILABLE, 30, true, "REF-USE"], [err.status, err.code, err.retry_after, err.retryable?, err.case_code]
+    risk = tq.risk.check(RF_USER)
+    assert_equal [true, ["checks_incomplete"]], [risk["prompt"], risk["reasons"].map { |r| r["code"] }]
+    refute_nil risk["correlationId"]
+  end
+
+  def test_an_actions_refusal_is_blocked_with_reason_action
+    api.link(RF_USER)
+    api.opts(actionDeny: true)
+    err = assert_raises(Touchque::APIError) { tq.login.request(RF_USER) }
+    refute_kind_of Touchque::RiskUnavailableError, err
+    refute err.retryable?
+    assert_equal [403, Touchque::ErrorCodes::BLOCKED, "action", "REF-USE"], [err.status, err.code, err.reason, err.case_code]
+  end
+
+  def test_a_passkey_sign_in_sends_the_evidence_and_a_step_up_names_its_correlation_id_for_the_push
+    api.link(RF_USER)
+    credential_id = api.passkey(RF_USER)
+    first = tq.webauthn.primary_options(RF_USER)
+    signed_in = tq.webauthn.primary_verify(first["attemptId"], { "id" => credential_id }, client_ip: "203.0.113.7", user_agent: "UA",
+                                                                                          device_risk_request_id: "dre_x", client_signals: "cs1")
+    assert_equal({ "attemptId" => first["attemptId"], "response" => { "id" => credential_id }, "clientIp" => "203.0.113.7", "userAgent" => "UA",
+                   "clientSignals" => "cs1", "deviceRiskRequestId" => "dre_x" }, api.last_body("/webauthn/authenticate/primary/verify"))
+    assert_equal [true, RF_USER, "low", "PKY-2QX"], signed_in.values_at("success", "externalUsername", "riskLevel", "caseCode")
+    refute signed_in.key?("correlationId")
+    assert_equal "CONFIRMED", tq.login.status(signed_in["requestId"])["status"]
+
+    api.opts(passkeyStepUp: true)
+    autofill = tq.webauthn.primary_options
+    step_up = tq.webauthn.primary_verify(autofill["attemptId"], { "id" => credential_id })
+    assert_equal [false, true, "medium", ["number_match_requested"]],
+                 [step_up["success"], step_up["requiresStepUp"], step_up["riskLevel"], step_up["reasons"].map { |r| r["code"] }]
+    tq.login.request(step_up["externalUsername"], parent_correlation_id: step_up["correlationId"])
+    assert_equal step_up["correlationId"], api.requests.last["parentCorrelationId"]
+    # An attempt is used once.
+    assert_equal 400, assert_raises(Touchque::APIError) { tq.webauthn.primary_verify(autofill["attemptId"], { "id" => credential_id }) }.status
   end
 end

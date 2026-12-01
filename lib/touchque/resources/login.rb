@@ -71,10 +71,24 @@ module Touchque
       # security_changes: {password:, mfa:, device:, email:, phone:} => Time / ISO 8601 /
       # epoch ms, when each last changed in your system. destination: {kind:, value:, known:}
       # where the action sends money (shown in full on the phone). locale: "tr" or "en".
+      #
+      # device_risk_request_id: the page's Device risk identification as it came (the tag's
+      # touchque_request_id field, the X-Touchque-Device header, deviceRisk.identify): sent
+      # whenever it is a String, cut to 64 characters; "" says the page should have carried one
+      # and did not (device_identification_missing, measured only). Leave it out (nil) on pages
+      # without the tag. parent_correlation_id: the sign-in this request belongs to, the
+      # "correlationId" of the risk.check (or the passkey sign-in step-up) that came before it for
+      # the same user, within 10 minutes; Touchque's risk engine then reads them as one sign-in
+      # (any other value is ignored). passkey_capable: true when your page can run a passkey
+      # ceremony for this request: when the risk check asks for a phishing-resistant approval and
+      # the user has a passkey, the request waits for the passkey ("requiresPasskey") instead of
+      # a push. The answer has "caseCode", "reasons" and "riskLevel" (low, medium, high,
+      # critical, unknown or unavailable). A 503 risk_unavailable raises RiskUnavailableError.
       def request(external_username, type: "LOGIN", reference_id: nil, client_ip: nil, user_agent: nil,
                   require_biometric: false, require_number_match: false, details: nil, browser_proof: nil,
                   context: nil, challenge_digits: nil, expires_in: nil, client_signals: nil,
-                  security_changes: nil, destination: nil, locale: nil, qr_pairing: nil, device_risk: nil, device_risk_request_id: nil, reply: nil)
+                  security_changes: nil, destination: nil, locale: nil, qr_pairing: nil, device_risk: nil, device_risk_request_id: nil, reply: nil,
+                  parent_correlation_id: nil, passkey_capable: false)
         body = { "externalUsername" => external_username, "type" => type || "LOGIN" }
         # An empty reference is no reference (the API answers null for it).
         body["referenceId"] = reference_id unless reference_id.to_s.empty?
@@ -95,7 +109,10 @@ module Touchque
         # device_risk: / device_risk_request_id: the Touchque Device Risk identification (from the
         # Device Risk SDK's tag or identify call); optional. Its signals only ever ask for more.
         body["deviceRisk"] = device_risk unless device_risk.to_s.empty?
-        body["deviceRiskRequestId"] = device_risk_request_id unless device_risk_request_id.to_s.empty?
+        request_id = RiskEvidence.request_id_of(device_risk_request_id)
+        body["deviceRiskRequestId"] = request_id unless request_id.nil?
+        body["parentCorrelationId"] = parent_correlation_id if parent_correlation_id.is_a?(String) && !parent_correlation_id.empty?
+        body["passkeyCapable"] = true if passkey_capable == true
         body["details"] = Util.stringify(details) if details && !details.empty?
         body["browserProof"] = browser_proof if browser_proof && !browser_proof.empty?
         body["context"] = Util.stringify(context) if context && !context.empty?
@@ -114,7 +131,8 @@ module Touchque
         end
       end
 
-      # Where a request is now: PENDING, CONFIRMED, REJECTED or EXPIRED.
+      # Where a request is now: PENDING, CONFIRMED, REJECTED or EXPIRED. The answer repeats the
+      # request's "riskLevel" (absent from older servers).
       def status(request_id)
         @http.get("/login/status/#{Util.seg(request_id)}")
       end
@@ -247,8 +265,24 @@ module Touchque
         @http.post("/webauthn/authenticate/primary/options", Util.compact({ "externalUsername" => external_username }))
       end
 
-      def primary_verify(attempt_id, response)
-        @http.post("/webauthn/authenticate/primary/verify", { "attemptId" => attempt_id, "response" => response })
+      # Passwordless sign-in step 2. "success" => true: "requestId" is a CONFIRMED request.
+      # "requiresStepUp" => true: start the usual login.request flow instead, with the answer's
+      # "correlationId" as its parent_correlation_id. Pass the end user's client_ip and
+      # user_agent, and what the page sent (device_risk_request_id, client_signals...), as you
+      # would to login.request. Both answers carry "riskLevel", "caseCode" and, for a step-up,
+      # "reasons"; "riskScore" is a capped sum of the risk flags' weights, not a probability. A
+      # 503 risk_unavailable raises RiskUnavailableError.
+      #
+      #   r = tq.webauthn.primary_verify(attempt_id, response, client_ip: request.remote_ip, user_agent: request.user_agent)
+      #   tq.login.request(r["externalUsername"], parent_correlation_id: r["correlationId"]) if r["requiresStepUp"]
+      def primary_verify(attempt_id, response, client_ip: nil, user_agent: nil, device_risk_request_id: nil, device_risk: nil,
+                         client_signals: nil, security_changes: nil, context: nil)
+        body = { "attemptId" => attempt_id, "response" => response }
+        body["clientIp"] = client_ip unless client_ip.to_s.empty?
+        body["userAgent"] = user_agent unless user_agent.to_s.empty?
+        body.merge!(RiskEvidence.body(device_risk_request_id: device_risk_request_id, device_risk: device_risk,
+                                      client_signals: client_signals, security_changes: security_changes, context: context))
+        @http.post("/webauthn/authenticate/primary/verify", body)
       end
 
       def list_credentials(external_username)
@@ -267,6 +301,9 @@ module Touchque
     class Offline
       ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
       DEVICE_CODE_LENGTH = 10
+      # Refusals in the API's error shape ({ code, reason }): the code is the result's "reason",
+      # and the API's reason ("action", "risk") its "detail".
+      REFUSAL_CODES = [ErrorCodes::PASSKEY_REQUIRED, ErrorCodes::PHONE_NOT_ATTESTED, ErrorCodes::BLOCKED].freeze
 
       def initialize(http)
         @http = http
@@ -281,9 +318,20 @@ module Touchque
       # The answer's "qrFormat" says which format "qr" is. +include_qr_terminal: true+ adds
       # "qrTerminal": the QR drawn with Unicode half blocks (lines separated by "\n"), ready to
       # print in a terminal (nil when it could not be drawn).
+      #
+      # The QR is a sign-in like a push: pass what the page sent (device_risk_request_id,
+      # client_signals, device_risk) and your security_changes and context as you would to
+      # login.request; the answer has "caseCode", "reasons" and "riskLevel". Refusals raise
+      # APIError: 403 passkey_required (reason "action" or "risk"), phone_not_attested or blocked
+      # (reason "action"), and 503 risk_unavailable (RiskUnavailableError).
+      # passkey_capable: true when your page can run a passkey ceremony for this sign-in: when the
+      # risk check asks for a phishing-resistant approval and the user has a passkey, Touchque then
+      # refuses the QR with 403 passkey_required (reason "risk") so the page runs the passkey;
+      # without it the QR keeps a number to match. Sent only when true.
       def challenge(external_username, type: "LOGIN", details: nil, client_ip: nil, user_agent: nil,
                     ttl_seconds: nil, include_qr_image: true, request_id: nil, require_number_match: false,
-                    qr_format: nil, include_qr_terminal: false)
+                    qr_format: nil, include_qr_terminal: false, device_risk_request_id: nil, device_risk: nil,
+                    client_signals: nil, security_changes: nil, context: nil, passkey_capable: false)
         body = { "externalUsername" => external_username, "type" => type }
         body["details"] = Util.stringify(details) unless details.nil?
         body["clientIp"] = client_ip unless client_ip.nil?
@@ -294,21 +342,38 @@ module Touchque
         body["requireNumberMatch"] = true if require_number_match
         body["qrFormat"] = qr_format unless qr_format.nil?
         body["includeQrTerminal"] = true if include_qr_terminal
+        body["passkeyCapable"] = true if passkey_capable == true
+        body.merge!(RiskEvidence.body(device_risk_request_id: device_risk_request_id, device_risk: device_risk,
+                                      client_signals: client_signals, security_changes: security_changes, context: context))
         @http.post("/offline/challenge", body)
       end
 
       # The 7-character code from the phone. Never raises for a wrong, expired or used code:
       # check "approved"; "reason" is invalid_code, locked, expired, used, unknown_challenge,
-      # request_rejected, too_many_failures or device_not_enrolled.
+      # request_rejected, too_many_failures, device_not_enrolled, passkey_required,
+      # phone_not_attested or blocked. For the last three, "detail" says what lay behind it when
+      # the API names it ("action": one of your Touchque Actions, "risk": the risk check) and
+      # "caseCode" is the refusal's case code. A 503 risk_unavailable raises RiskUnavailableError.
       def verify(challenge_id, code)
         not_approved_as_result { @http.post("/offline/verify", { "challengeId" => challenge_id, "code" => code }) }
       end
 
-      # The rolling time-based code. Refused for critical action types.
-      def verify_totp(external_username, code, type: "LOGIN", client_ip: nil, request_id: nil)
+      # The rolling time-based code. Refused for critical action types. Like challenge, it takes
+      # the end user's user_agent and the page's evidence (device_risk_request_id,
+      # client_signals...) and answers "caseCode", "reasons" and "riskLevel"; a refusal is
+      # { "approved" => false, "reason", "detail"? } as for verify. passkey_capable: true when your
+      # page can run a passkey ceremony: only then does a passkey the risk check asks for refuse the
+      # code (passkey_required, "detail" "risk"). Sent only when true.
+      def verify_totp(external_username, code, type: "LOGIN", client_ip: nil, request_id: nil, user_agent: nil,
+                      device_risk_request_id: nil, device_risk: nil, client_signals: nil, security_changes: nil, context: nil,
+                      passkey_capable: false)
         body = { "externalUsername" => external_username, "code" => code, "type" => type }
         body["clientIp"] = client_ip unless client_ip.nil?
+        body["userAgent"] = user_agent unless user_agent.to_s.empty?
         body["requestId"] = request_id unless request_id.nil?
+        body["passkeyCapable"] = true if passkey_capable == true
+        body.merge!(RiskEvidence.body(device_risk_request_id: device_risk_request_id, device_risk: device_risk,
+                                      client_signals: client_signals, security_changes: security_changes, context: context))
         not_approved_as_result { @http.post("/offline/totp/verify", body) }
       end
 
@@ -468,7 +533,20 @@ module Touchque
       rescue APIError => e
         raise if e.status >= 500
 
-        { "approved" => false, "reason" => e.reason || e.code || e.error, "attemptsLeft" => e.attempts_left }
+        # A refusal in the API's { code, reason } shape: the code is the reason, and the API's
+        # reason ("action", "risk") says what lay behind it.
+        code = REFUSAL_CODES.include?(e.code) ? e.code : nil
+        reason = e.reason.to_s.empty? ? nil : e.reason
+        out = { "approved" => false, "reason" => code || reason || e.code || e.error, "attemptsLeft" => e.attempts_left }
+        # POST /offline/totp/verify names what refused the code in "blockedBy".
+        blocked_by = e.data.is_a?(Hash) ? e.data["blockedBy"] : nil
+        if blocked_by.is_a?(String) && !blocked_by.empty?
+          out["detail"] = blocked_by
+        elsif code && reason && reason != code
+          out["detail"] = reason
+        end
+        out["caseCode"] = e.case_code if e.case_code
+        out
       end
     end
   end

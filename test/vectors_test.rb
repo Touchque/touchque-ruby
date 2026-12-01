@@ -33,6 +33,9 @@ class VectorsTest < Minitest::Test
       # The fixtures carry a fixed past timestamp: no freshness check.
       assert_equal v["payload"]["requestId"], webhook.verify(v["delivered_body"], tolerance_seconds: 0)["requestId"]
     end
+    # A login result carries riskLevel next to riskScore (a capped sum of flag weights).
+    leveled = fx["vectors"].find { |v| v["payload"].key?("riskLevel") }
+    assert_equal ["medium", 0.3], webhook.verify(leveled["delivered_body"], tolerance_seconds: 0).values_at("riskLevel", "riskScore")
   end
 
   def test_webhook_signature_timestamp_and_replay
@@ -142,6 +145,12 @@ class VectorsTest < Minitest::Test
         assert_equal c["expected"]["prompt"], res["prompt"], c["name"]
         assert_equal c["expected"]["reasonCodes"], res["reasons"].map { |r| r["code"] }, c["name"]
         assert_equal c["expected"]["assurance"], res["assurance"], c["name"]
+        # nil: no correlationId in the result (absent, or not of the accepted shape).
+        if c["expected"]["correlationId"].nil?
+          assert_nil res["correlationId"], c["name"]
+        else
+          assert_equal c["expected"]["correlationId"], res["correlationId"], c["name"]
+        end
       end
     end
   end

@@ -72,6 +72,50 @@ class AnswersController < ActionController::Base
   end
 end
 
+# Risk-fit: the page's Device risk identification and passkeyCapable, one controller per option set.
+class DeviceTransfersController < ActionController::Base
+  include Touchque::Rails::Guard
+
+  require_touchque "SEND_MONEY", only: :create, user: -> { "ada@acme.com" }
+
+  def create
+    render json: { amount: params[:amount] }
+  end
+end
+
+class DeviceRequiredController < ActionController::Base
+  include Touchque::Rails::Guard
+
+  require_touchque "SEND_MONEY", only: :create, user: -> { "ada@acme.com" }, device_risk_required: true
+
+  def create = head(:ok)
+end
+
+class DeviceOffController < ActionController::Base
+  include Touchque::Rails::Guard
+
+  require_touchque "SEND_MONEY", only: :create, user: -> { "ada@acme.com" }, device_risk: false, device_risk_required: true
+
+  def create = head(:ok)
+end
+
+class DeviceOwnController < ActionController::Base
+  include Touchque::Rails::Guard
+
+  require_touchque "SEND_MONEY", only: :create, user: -> { "ada@acme.com" }, device_risk: -> { request.headers["X-Own-Device"] },
+                                 passkey_capable: true
+
+  def create = head(:ok)
+end
+
+class DeviceSilentController < ActionController::Base
+  include Touchque::Rails::Guard
+
+  require_touchque "SEND_MONEY", only: :create, user: -> { "ada@acme.com" }, silent_sign_in: true
+
+  def create = head(:ok)
+end
+
 class WebhooksController < ActionController::Base
   include Touchque::Rails::Webhook
 
@@ -112,6 +156,11 @@ TouchqueTestApp.routes.draw do
   post "/transfer" => "transfers#create"
   post "/shaped" => "shaped_transfers#create"
   post "/answer" => "answers#create"
+  post "/device/transfer" => "device_transfers#create"
+  post "/device/required" => "device_required#create"
+  post "/device/off" => "device_off#create"
+  post "/device/own" => "device_own#create"
+  post "/device/silent" => "device_silent#create"
   post "/webhooks/touchque" => "webhooks#create"
   post "/user-store" => "user_store#create"
   get "/account" => "account#show"
@@ -627,5 +676,144 @@ class RailsTest < FakeApiTest
     assert_equal 302, last_response.status
     get "/account"
     assert_equal [200, "a@acme.test"], [last_response.status, json["email"]]
+  end
+
+  # ── risk-fit: the page's Device risk identification, the silent-check link, passkeyCapable ──
+
+  def device_pushes = api.calls.select { |c| c["path"] == "/login/request" }.map { |c| c["body"] }
+
+  def test_require_touchque_forwards_the_param_over_the_header_and_polls_send_nothing
+    api.link("ada@acme.com")
+    header Touchque::Guard::DEVICE_HEADER, "dre_header"
+    post "/device/transfer", { amount: "5", touchque_request_id: "dre_form" }
+    assert_equal 202, last_response.status
+    assert_equal "dre_form", device_pushes[0]["deviceRiskRequestId"]
+    refute device_pushes[0].key?("passkeyCapable")
+    token = json["token"]
+    header Touchque::Guard::TOKEN_HEADER, token
+    post "/device/transfer", { amount: "5", touchque_request_id: "dre_form" }
+    assert_equal 1, device_pushes.size
+    header Touchque::Guard::TOKEN_HEADER, nil
+    post "/device/transfer", JSON.generate({ touchque_request_id: "dre_json" }), "CONTENT_TYPE" => "application/json"
+    post "/device/transfer", { amount: "5" }
+    header Touchque::Guard::DEVICE_HEADER, nil
+    post "/device/transfer", { touchque_request_id: "dre_#{"x" * 80}" }
+    post "/device/transfer", { amount: "5" }
+    assert_equal ["dre_json", "dre_header", "dre_#{"x" * 60}"], device_pushes[1..3].map { |b| b["deviceRiskRequestId"] }
+    refute device_pushes[4].key?("deviceRiskRequestId")
+
+    # The action still reads its params.
+    api.approve(api.requests[0]["id"])
+    header Touchque::Guard::TOKEN_HEADER, token
+    post "/device/transfer", { amount: "5", touchque_request_id: "dre_form" }
+    assert_equal [200, "5"], [last_response.status, json["amount"]]
+  end
+
+  def test_require_touchque_device_risk_required_false_own_source_and_passkey_capable
+    api.link("ada@acme.com")
+    post "/device/required", { amount: "5" }
+    header Touchque::Guard::DEVICE_HEADER, "dre_header"
+    post "/device/off", { touchque_request_id: "dre_form" }
+    header "X-Own-Device", "dre_own"
+    post "/device/own", { touchque_request_id: "dre_form" }
+    assert_equal "", device_pushes[0]["deviceRiskRequestId"]
+    refute device_pushes[1].key?("deviceRiskRequestId")
+    assert_equal ["dre_own", true], device_pushes[2].values_at("deviceRiskRequestId", "passkeyCapable")
+  end
+
+  def test_require_touchque_silent_check_carries_it_and_the_push_names_the_check_as_its_parent
+    api.link("ada@acme.com")
+    header Touchque::Guard::BROWSER_HEADER, "proof-1"
+    post "/device/silent", { touchque_request_id: "dre_form" }
+    assert_equal 202, last_response.status
+    assert_equal ["dre_form", "proof-1"], api.last_check.values_at("deviceRiskRequestId", "browserProof")
+    push = device_pushes[0]
+    assert_equal "dre_form", push["deviceRiskRequestId"]
+    assert push["parentCorrelationId"].is_a?(String)
+    assert_equal push["parentCorrelationId"], api.requests[0]["parentCorrelationId"], "the API took it: parked for the same user"
+  end
+
+  def device_relay_call(relay, path, body, headers = {})
+    env = Rack::MockRequest.env_for(path, method: "POST", input: JSON.generate(body), "CONTENT_TYPE" => "application/json")
+    headers.each { |name, value| env["HTTP_#{name.upcase.tr("-", "_")}"] = value }
+    env["REMOTE_ADDR"] = "203.0.113.9"
+    status, _, out = relay.call(env)
+    [status, JSON.parse(out.join)]
+  end
+
+  def test_relay_login_forwards_the_json_field_over_the_header_says_passkey_capable_and_polls_send_nothing
+    api.link("eve@acme.com")
+    relay = Touchque::Rack::Relay.new(client: tq, get_user_id: ->(_) {}, get_login_user: ->(_) { "eve@acme.com" }, rate_limit: false)
+    status, first = device_relay_call(relay, "/login", { touchque_request_id: "dre_body" }, "X-Touchque-Device" => "dre_header")
+    assert_equal 202, status
+    assert_equal ["dre_body", true], device_pushes[0].values_at("deviceRiskRequestId", "passkeyCapable")
+    device_relay_call(relay, "/login", { touchque_request_id: "dre_body" }, "X-Touchque-Token" => first["token"])
+    assert_equal 1, device_pushes.size
+    device_relay_call(relay, "/login", {}, "X-Touchque-Device" => "dre_header")
+    device_relay_call(relay, "/login", {})
+    assert_equal "dre_header", device_pushes[1]["deviceRiskRequestId"]
+    refute device_pushes[2].key?("deviceRiskRequestId")
+  end
+
+  def test_relay_device_risk_required_false_own_source_cut_and_silent_link
+    api.link("eve@acme.com")
+    make = ->(**o) { Touchque::Rack::Relay.new(client: tq, get_user_id: ->(_) {}, get_login_user: ->(_) { "eve@acme.com" }, rate_limit: false, **o) }
+    device_relay_call(make.call(device_risk_required: true), "/login", {})
+    device_relay_call(make.call(device_risk: false, device_risk_required: true), "/login", { touchque_request_id: "dre_body" })
+    device_relay_call(make.call, "/login", { touchque_request_id: "dre_#{"z" * 90}" })
+    device_relay_call(make.call(device_risk: ->(req) { req.get_header("HTTP_X_OWN_DEVICE") }), "/login", { touchque_request_id: "dre_body" },
+                      "X-Own-Device" => "dre_own")
+    device_relay_call(make.call(silent_sign_in: true), "/login", { touchque_request_id: "dre_body" }, "X-Touchque-Browser" => "proof-1")
+    assert_equal "", device_pushes[0]["deviceRiskRequestId"]
+    refute device_pushes[1].key?("deviceRiskRequestId")
+    assert_equal "dre_#{"z" * 60}", api.requests[2]["deviceRiskRequestId"]
+    assert_equal "dre_own", device_pushes[3]["deviceRiskRequestId"]
+    assert_equal "dre_body", api.last_check["deviceRiskRequestId"]
+    assert device_pushes[4]["parentCorrelationId"].is_a?(String)
+    assert_equal device_pushes[4]["parentCorrelationId"], api.requests[4]["parentCorrelationId"]
+  end
+
+  def test_relay_risk_unavailable_is_503_unavailable_with_retry_after_and_case_code
+    api.link("eve@acme.com")
+    api.opts(riskUnavailable: true)
+    relay = Touchque::Rack::Relay.new(client: tq, get_user_id: ->(_) {}, get_login_user: ->(_) { "eve@acme.com" }, rate_limit: false)
+    env = Rack::MockRequest.env_for("/login", method: "POST", input: "{}", "CONTENT_TYPE" => "application/json")
+    status, headers, out = relay.call(env)
+    assert_equal 503, status
+    assert_equal "30", headers["retry-after"]
+    assert_equal({ "state" => "blocked", "reason" => "unavailable", "retryAfter" => 30, "caseCode" => "REF-USE" }, JSON.parse(out.join)["touchque"])
+  end
+
+  def test_relay_passkey_sign_in_forwards_it_with_address_and_browser_and_the_offline_qr_forwards_nothing
+    api.link("eve@acme.com")
+    credential = api.passkey("eve@acme.com")
+    relay = Touchque::Rack::Relay.new(client: tq, get_user_id: ->(_) {}, get_login_user: ->(_) { "eve@acme.com" }, rate_limit: false)
+    attempt = device_relay_call(relay, "/passkey/authenticate/options", {})[1]["attemptId"]
+    status, = device_relay_call(relay, "/passkey/authenticate/verify",
+                                { attemptId: attempt, response: { id: credential }, touchque_request_id: "dre_body" }, "User-Agent" => "UA/1")
+    assert_equal 200, status
+    verify = api.last_body("/webauthn/authenticate/primary/verify")
+    assert_equal ["dre_body", "203.0.113.9", "UA/1"], verify.values_at("deviceRiskRequestId", "clientIp", "userAgent")
+    device_relay_call(relay, "/offline/challenge", { touchque_request_id: "dre_body" })
+    refute api.last_body("/offline/challenge").key?("deviceRiskRequestId")
+  end
+
+  def test_offline_challenge_and_verify_totp_send_passkey_capable_only_when_true
+    api.link("eve@acme.com")
+    tq.offline.challenge("eve@acme.com", passkey_capable: true)
+    assert_equal true, api.last_body("/offline/challenge")["passkeyCapable"]
+    tq.offline.challenge("eve@acme.com")
+    refute api.last_body("/offline/challenge").key?("passkeyCapable")
+    tq.offline.verify_totp("eve@acme.com", "ABCDEFG", passkey_capable: true)
+    assert_equal true, api.last_body("/offline/totp/verify")["passkeyCapable"]
+    tq.offline.verify_totp("eve@acme.com", "ABCDEFG")
+    refute api.last_body("/offline/totp/verify").key?("passkeyCapable")
+  end
+
+  def test_client_start_passes_the_risk_fit_fields_on
+    api.link("eve@acme.com")
+    tq.start("LOGIN", "eve@acme.com", device_risk_request_id: "", passkey_capable: true, parent_correlation_id: "chk_not_parked_123")
+    assert_equal ["", true, "chk_not_parked_123"], device_pushes[0].values_at("deviceRiskRequestId", "passkeyCapable", "parentCorrelationId")
+    assert_nil api.requests[0]["parentCorrelationId"], "not one of the user's checks: ignored"
   end
 end

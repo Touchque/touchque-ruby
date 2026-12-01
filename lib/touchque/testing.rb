@@ -38,6 +38,10 @@ module Touchque
     # QR works (5 minutes, like the API). The offline code is "ABCD123" and the time-based
     # code "123456" (+offline_code+, +totp_code+).
     #
+    # Like the API, the answers carry "riskLevel" (+risk_level+: "low" by default, "medium" with
+    # number_match; each request keeps its own) and every silent sign-in check a fresh
+    # "correlationId".
+    #
     # +setups+ lists every first-time QR made (auth.generate_secret and auth.reset_secret, the
     # guard's and the relay's too), oldest first: "user", "secret", where it was asked for
     # ("clientIp" and "userAgent" as your app sent them: a String, else nil), "requestedAt",
@@ -67,6 +71,8 @@ module Touchque
       attr_accessor :auto_approve
       # Ask for the number "47" on every push.
       attr_accessor :number_match
+      # The "riskLevel" the answers carry; nil: "medium" with number_match, else "low".
+      attr_accessor :risk_level
       # How long a first-time QR works, in ms.
       attr_accessor :secret_ttl_ms
       # The codes the fake accepts for an offline QR and as the time-based code.
@@ -99,6 +105,9 @@ module Touchque
         @challenges = {}
         @defined_types = {}
         @seq = 0
+        # Its own counter, so request and challenge ids number as they did before.
+        @risk_seq = 0
+        @risk_level = nil
         @replaced = NOT_INSTALLED
         # Signs the guard tokens only: nothing leaves the process.
         super(api_key: "tq_fake_key", api_secret: "fake_secret", base_url: "http://localhost")
@@ -231,12 +240,16 @@ module Touchque
           "id" => format("00000000-0000-4000-8000-%012d", @seq), "user" => user, "type" => body["type"],
           "referenceId" => body["referenceId"], "details" => body["details"], "status" => "PENDING",
           "consumed" => false, "challengeCode" => number, "confirmedVia" => nil,
-          "expiresAt" => Steps.iso_of(Util.now_ms + 30_000)
+          "expiresAt" => Steps.iso_of(Util.now_ms + 30_000), "riskLevel" => current_risk_level
         }
         request.merge!("status" => "CONFIRMED", "confirmedVia" => "DEVICE") if auto_approve
         @requests << request
         [200, { "message" => "Request sent", "requestId" => request["id"], "challengeCode" => number,
-                "expiresAt" => request["expiresAt"], "caseCode" => "K7P-2QX" }]
+                "expiresAt" => request["expiresAt"], "caseCode" => "K7P-2QX", "riskLevel" => request["riskLevel"] }]
+      end
+
+      def current_risk_level
+        risk_level || (number_match ? "medium" : "low")
       end
 
       def approval(request)
@@ -253,8 +266,9 @@ module Touchque
         request = find(request_id)
         return [404, { "code" => "not_found" }] unless request
 
-        # The request's expiry, as the API answers it on every status check.
-        [200, { "status" => request["status"], "consumed" => request["consumed"], "expiresAt" => request["expiresAt"] }.merge(approval(request))]
+        # The request's expiry and risk level, as the API answers them on every status check.
+        [200, { "status" => request["status"], "consumed" => request["consumed"], "expiresAt" => request["expiresAt"],
+                "riskLevel" => request["riskLevel"] }.merge(approval(request))]
       end
 
       def login_consume(_body, request_id)
@@ -436,7 +450,8 @@ module Touchque
         challenge_id = "ch-#{@seq}"
         @challenges[challenge_id] = { "user" => body["externalUsername"], "type" => body["type"], "used" => false, "requestId" => request_id }
         out = { "challengeId" => challenge_id, "qr" => "TQ2.fake", "qrDataUrl" => "data:image/png;base64,OFFLINE",
-                "expiresAt" => Steps.iso_of(Util.now_ms + 120_000), "expiresInSeconds" => 120, "totpAvailable" => true }
+                "expiresAt" => Steps.iso_of(Util.now_ms + 120_000), "expiresInSeconds" => 120, "totpAvailable" => true,
+                "caseCode" => "QRC-2QX", "riskLevel" => current_risk_level }
         number = follows&.fetch("challengeCode", nil) || (body["requireNumberMatch"] == true ? "47" : nil)
         out["challengeCode"] = number if number
         [200, out]
@@ -462,25 +477,45 @@ module Touchque
         return [410, { "approved" => false, "reason" => "request_rejected" }] if rejected?(body["requestId"])
         return [401, { "approved" => false, "reason" => "invalid_code" }] unless body["code"] == totp_code
 
-        [200, { "approved" => true, "externalUsername" => body["externalUsername"] }]
+        [200, { "approved" => true, "externalUsername" => body["externalUsername"], "caseCode" => "TTP-2QX", "riskLevel" => current_risk_level }]
       end
 
-      # Silent sign-ins: the fake always asks the phone.
+      # Silent sign-ins: the fake always asks the phone. Every check has its own id: the push that
+      # follows may name it as its parentCorrelationId.
       def risk_check(body)
         reason = if body["browserProof"]
                    { "code" => "new_browser", "text" => "This browser has not been approved on the phone for this account" }
                  else
                    { "code" => "no_browser_key", "text" => "No device-bound browser key was presented" }
                  end
-        [200, { "prompt" => true, "reasons" => [reason], "assurance" => "normal", "silentMode" => "enforce", "caseCode" => "CHK-2QX" }]
+        @risk_seq += 1
+        [200, { "prompt" => true, "reasons" => [reason], "assurance" => "normal", "silentMode" => "enforce", "caseCode" => "CHK-2QX",
+                "correlationId" => format("00000000-0000-4000-c000-%012d", @risk_seq) }]
       end
 
       def define_action_type(body)
+        category = @defined_types.dig(body["type"], "category")
+        if body.key?("category")
+          category = action_type_category(body["category"])
+          return [400, { "code" => "invalid_request", "field" => "category", "error" => CATEGORY_ERROR }] if category == :invalid
+        end
         @seq += 1
         defined = { "id" => "at-#{@seq}", "type" => body["type"], "name" => body["name"], "description" => body["description"] || "",
-                    "critical" => body["critical"] ? true : false, "active" => true }
+                    "critical" => body["critical"] ? true : false, "active" => true, "category" => category }
         @defined_types[body["type"]] = defined
         [200, defined]
+      end
+
+      CATEGORY_ERROR = "category must be one of #{Resources::ActionTypes::CATEGORIES.join(", ")}, or null"
+      private_constant :CATEGORY_ERROR
+
+      # Like the API: nil or "" clears it, one of CATEGORIES (any case) is stored lower-case.
+      def action_type_category(value)
+        return nil if value.nil? || value == ""
+        return :invalid unless value.is_a?(String)
+
+        v = value.strip.downcase
+        Resources::ActionTypes::CATEGORIES.include?(v) ? v : :invalid
       end
 
       def list_action_types(_body)

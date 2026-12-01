@@ -469,4 +469,70 @@ class ResourcesTest < FakeApiTest
     assert_equal "invalid_dpop_proof", assert_raises(Touchque::McpAuthError) { auth.verify("POST", RESOURCE, { "Authorization" => "DPoP #{token}", "DPoP" => good }) }.error
     assert_raises(Touchque::McpAuthError) { auth.verify("POST", RESOURCE, { "Authorization" => "DPoP #{token}", "DPoP" => proof.call("https://other.example/mcp") }) }
   end
+
+  def test_the_offline_qr_and_code_carry_the_pages_evidence_and_answer_the_risk_level
+    evidence = { device_risk_request_id: "", client_signals: "cs1", device_risk: "REPORT",
+                 security_changes: { password: Time.utc(2026, 11, 20, 8, 0, 0) }, context: { plan: "pro" } }
+    sent = { "deviceRiskRequestId" => "", "clientSignals" => "cs1", "deviceRisk" => "REPORT",
+             "securityChanges" => { "password" => "2026-11-20T08:00:00.000Z" }, "context" => { "plan" => "pro" } }
+    ch = tq.offline.challenge(USER, type: "SEND_MONEY", details: { "Amount" => "5" }, require_number_match: true, **evidence)
+    assert_equal({ "externalUsername" => USER, "type" => "SEND_MONEY", "details" => { "Amount" => "5" }, "requireNumberMatch" => true }.merge(sent),
+                 last_body_to("/offline/challenge"))
+    assert_equal ["47", "QRC-2QX", "low", ["critical_action"]], [ch["challengeCode"], ch["caseCode"], ch["riskLevel"], ch["reasons"].map { |r| r["code"] }]
+    ok = tq.offline.verify_totp(USER, "123456", user_agent: "UA", device_risk_request_id: "dre_#{"z" * 90}")
+    assert_equal({ "externalUsername" => USER, "code" => "123456", "type" => "LOGIN", "userAgent" => "UA", "deviceRiskRequestId" => "dre_#{"z" * 60}" },
+                 last_body_to("/offline/totp/verify"))
+    assert_equal({ "approved" => true, "externalUsername" => USER, "caseCode" => "TTP-2QX", "riskLevel" => "low" }, ok)
+  end
+
+  def test_offline_refusals_name_the_code_with_what_lay_behind_it_and_risk_unavailable_raises
+    api.opts(passkeyRequired: "action")
+    assert_equal({ "approved" => false, "reason" => "passkey_required", "attemptsLeft" => nil, "detail" => "action", "caseCode" => "REF-USE" },
+                 tq.offline.verify_totp(USER, "123456"))
+    e = assert_raises(Touchque::APIError) { tq.offline.challenge(USER) }
+    assert_equal [403, "passkey_required", "action"], [e.status, e.code, e.reason]
+    api.opts(passkeyRequired: nil, phoneNotAttested: true)
+    assert_equal({ "approved" => false, "reason" => "phone_not_attested", "attemptsLeft" => nil }, tq.offline.verify_totp(USER, "123456"))
+    e = assert_raises(Touchque::APIError) { tq.offline.issue_device_pack(USER, scope: { "id" => "pc-1", "name" => "LAPTOP" }, account: "jane") }
+    assert_equal [403, "phone_not_attested"], [e.status, e.code]
+    api.opts(phoneNotAttested: nil, actionDeny: true)
+    assert_equal %w[blocked action], tq.offline.verify_totp(USER, "123456").values_at("reason", "detail")
+    api.opts(actionDeny: nil, riskUnavailable: true)
+    e = assert_raises(Touchque::RiskUnavailableError) { tq.offline.challenge(USER) }
+    assert_equal [503, 30, true, "REF-USE"], [e.status, e.retry_after, e.retryable?, e.case_code]
+    assert_raises(Touchque::RiskUnavailableError) { tq.offline.verify_totp(USER, "123456") }
+    # The older shape keeps its reason.
+    offline = Touchque::Resources::Offline.new(nil)
+    old = offline.send(:not_approved_as_result) { raise Touchque::APIError.new(403, { "approved" => false, "reason" => "passkey_required" }) }
+    assert_equal({ "approved" => false, "reason" => "passkey_required", "attemptsLeft" => nil }, old)
+    unknown = offline.send(:not_approved_as_result) { raise Touchque::APIError.new(403, { "code" => "some_new_refusal" }) }
+    assert_equal "some_new_refusal", unknown["reason"]
+  end
+
+  def test_the_codes_refusals_name_what_refused_it_in_blocked_by_as_the_api_answers
+    offline = Touchque::Resources::Offline.new(nil)
+    refuse = ->(body) { offline.send(:not_approved_as_result) { raise Touchque::APIError.new(403, body) } }
+    assert_equal({ "approved" => false, "reason" => "passkey_required", "attemptsLeft" => nil, "detail" => "action", "caseCode" => "REF-USE" },
+                 refuse.call({ "approved" => false, "code" => "passkey_required", "reason" => "passkey_required", "blockedBy" => "action", "caseCode" => "REF-USE" }))
+    assert_equal "risk", refuse.call({ "code" => "passkey_required", "reason" => "passkey_required", "blockedBy" => "risk" })["detail"]
+    assert_equal({ "approved" => false, "reason" => "blocked", "attemptsLeft" => nil, "detail" => "geo_policy" },
+                 refuse.call({ "approved" => false, "reason" => "blocked", "blockedBy" => "geo_policy" }))
+    # The risk engine's own refusal names nothing.
+    assert_equal({ "approved" => false, "reason" => "blocked", "attemptsLeft" => nil }, refuse.call({ "approved" => false, "reason" => "blocked" }))
+    api.opts(passkeyRequired: "risk")
+    assert_equal %w[passkey_required risk], tq.offline.verify_totp(USER, "123456", passkey_capable: true).values_at("reason", "detail")
+  end
+
+  def test_recovery_start_sends_the_reset_pages_evidence_and_refuses_like_a_sign_in
+    %w[v1@acme.com v2@acme.com].each { |v| api.link(v) }
+    r = tq.recovery.start(USER, fallback_vouchers: %w[v1@acme.com v2@acme.com], device_risk_request_id: "", context: { ticket: "T-1" })
+    assert_equal({ "externalUsername" => USER, "fallbackVouchers" => %w[v1@acme.com v2@acme.com], "deviceRiskRequestId" => "", "context" => { "ticket" => "T-1" } },
+                 last_body_to("/recovery/start"))
+    assert_equal %w[RCV-2QX low AWAITING_DEVICE], r.values_at("caseCode", "riskLevel", "status")
+    api.opts(riskUnavailable: true)
+    assert_raises(Touchque::RiskUnavailableError) { tq.recovery.start(USER) }
+    api.opts(riskUnavailable: nil, actionDeny: true)
+    e = assert_raises(Touchque::APIError) { tq.recovery.start(USER) }
+    assert_equal %w[blocked action], [e.code, e.reason]
+  end
 end

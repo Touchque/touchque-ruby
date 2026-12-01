@@ -9,22 +9,35 @@ module Touchque
       SECOND_THOUGHT_QUESTIONS = %w[someone_guiding safe_account remote_access asked_for_code support_call
                                     met_online promised_return know_recipient sim_in_hand].freeze
 
+      # The categories an action type can have: what kind of approval it is, so your
+      # statistics group the same way in every workspace. Touchque matches them
+      # case-insensitively and stores them lower-case.
+      CATEGORIES = %w[sign_in payment transfer account security data_access admin other].freeze
+
+      # The default of define's category: (left out: the category is not sent).
+      NOT_GIVEN = Object.new.freeze
+      private_constant :NOT_GIVEN
+
       def initialize(http)
         @http = http
       end
 
-      # Creates the action type, or updates its name, description, critical flag and
+      # Creates the action type, or updates its name, description, critical flag,
       # Second Thought questions ({questions: [...], locale: "tr" | "en"}; questions: []
-      # turns them off; nil keeps what the dashboard has). Never re-enables a type an
-      # admin disabled.
-      def define(type, name: nil, description: nil, critical: nil, second_thought: nil)
+      # turns them off; nil keeps what the dashboard has) and category (one of
+      # CATEGORIES, a String or Symbol; nil clears it; left out keeps what the
+      # dashboard has; any other value is refused with 400 invalid_request, field
+      # "category"). Never re-enables a type an admin disabled.
+      def define(type, name: nil, description: nil, critical: nil, second_thought: nil, category: NOT_GIVEN)
         body = { "type" => type, "name" => name || type }
         body["description"] = description unless description.nil?
         body["critical"] = critical unless critical.nil?
         body["secondThought"] = Util.stringify(second_thought) unless second_thought.nil?
+        body["category"] = Util.stringify(category) unless category.equal?(NOT_GIVEN)
         @http.post("/action-types", body)
       end
 
+      # Every action type, each with its "category" (one of CATEGORIES, or nil).
       def list
         @http.get("/action-types")
       end

@@ -9,6 +9,8 @@ module Touchque
     # the sign-in is new. Nothing goes to the phone.
     class Risk
       ASSURANCE = %w[high normal low].freeze
+      # A correlation id Touchque accepts back as parent_correlation_id.
+      CORRELATION_ID = /\A[A-Za-z0-9._:-]{8,128}\z/
 
       def initialize(http)
         @http = http
@@ -16,7 +18,8 @@ module Touchque
 
       # Reads a POST /risk/check answer, failing closed: "prompt" is false ONLY when the
       # answer says exactly prompt: false. Malformed reasons become [], an unknown or
-      # missing assurance is "normal".
+      # missing assurance is "normal". "correlationId" is kept only in the shape Touchque
+      # takes back.
       def self.parse_check(raw)
         body = raw.is_a?(Hash) ? raw : {}
         reasons = (body["reasons"].is_a?(Array) ? body["reasons"] : []).filter_map do |r|
@@ -32,6 +35,8 @@ module Touchque
         }
         # "Why?": the check's case code, to show the user.
         out["caseCode"] = body["caseCode"] if body["caseCode"].is_a?(String)
+        # The check's id: the push that follows names it as its parent_correlation_id.
+        out["correlationId"] = body["correlationId"] if body["correlationId"].is_a?(String) && CORRELATION_ID.match?(body["correlationId"])
         out
       end
 
@@ -40,8 +45,14 @@ module Touchque
       # max_age_seconds: your own limit on how long ago the last phone approval in this
       # browser may be (0 = always ask). context: for your Touchque Actions only.
       # device_risk_request_id: the Touchque Device Risk identification (from the Device Risk
-      # SDK's tag or identify call); optional. Or device_risk: the page's report, relayed
-      # untouched. A device signal is never silent.
+      # SDK's tag: its touchque_request_id field or X-Touchque-Device header, or its identify
+      # call), sent whenever it is a String ("" included, cut to 64 characters); optional. Or
+      # device_risk: the page's report, relayed untouched. A device signal is never silent.
+      # The push that follows is the same sign-in: pass the answer's "correlationId" as its
+      # parent_correlation_id.
+      #
+      #   risk = tq.risk.check(user, browser_proof: proof)
+      #   tq.login.request(user, browser_proof: proof, parent_correlation_id: risk["correlationId"]) if risk["prompt"]
       def check(external_username, type: nil, client_ip: nil, user_agent: nil, browser_proof: nil,
                 client_signals: nil, max_age_seconds: nil, context: nil, device_risk: nil, device_risk_request_id: nil)
         raise ConfigError, "risk.check() needs the user (external_username)" if external_username.to_s.empty?
@@ -51,8 +62,9 @@ module Touchque
 
         body = { "externalUsername" => external_username }
         { "type" => type, "clientIp" => client_ip, "userAgent" => user_agent, "browserProof" => browser_proof,
-          "clientSignals" => client_signals, "deviceRisk" => device_risk,
-          "deviceRiskRequestId" => device_risk_request_id }.each { |k, v| body[k] = v if v.is_a?(String) && !v.empty? }
+          "clientSignals" => client_signals, "deviceRisk" => device_risk }.each { |k, v| body[k] = v if v.is_a?(String) && !v.empty? }
+        request_id = RiskEvidence.request_id_of(device_risk_request_id)
+        body["deviceRiskRequestId"] = request_id unless request_id.nil?
         body["maxAgeSeconds"] = max_age_seconds unless max_age_seconds.nil?
         body["context"] = Util.stringify(context) if context.is_a?(Hash) && !context.empty?
         self.class.parse_check(@http.post("/risk/check", body))
@@ -105,9 +117,14 @@ module Touchque
       end
 
       # Starts moving the user to a new phone. Call it only after the first factor. APIError
-      # with code not_enough_vouchers, recovery_in_progress, blocked, frozen or rate_limited.
+      # with code not_enough_vouchers, recovery_in_progress, blocked (reason "risk" or
+      # "action"), frozen or rate_limited, and RiskUnavailableError (503 risk_unavailable) when
+      # the risk check cannot answer and your workspace refuses then. Pass what the reset page
+      # sent (device_risk_request_id, client_signals...) and your security_changes and context as
+      # you would to login.request; the answer has "caseCode" and "riskLevel".
       def start(external_username, client_ip: nil, user_agent: nil, display_name: nil, fallback_vouchers: nil,
-                required: nil, cool_off_minutes: nil, details: nil, notice_details: nil)
+                required: nil, cool_off_minutes: nil, details: nil, notice_details: nil, device_risk_request_id: nil,
+                device_risk: nil, client_signals: nil, security_changes: nil, context: nil)
         require!("start", "the user (external_username)", external_username)
         { "required" => required, "cool_off_minutes" => cool_off_minutes }.each do |name, v|
           next if v.nil?
@@ -120,6 +137,8 @@ module Touchque
         body["coolOffMinutes"] = cool_off_minutes unless cool_off_minutes.nil?
         body["details"] = Util.stringify(details) if details && !details.empty?
         body["noticeDetails"] = Util.stringify(notice_details) if notice_details && !notice_details.empty?
+        body.merge!(RiskEvidence.body(device_risk_request_id: device_risk_request_id, device_risk: device_risk,
+                                      client_signals: client_signals, security_changes: security_changes, context: context))
         @http.post("/recovery/start", body)
       end
 

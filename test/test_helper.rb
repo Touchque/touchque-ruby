@@ -75,6 +75,13 @@ module TestSupport
     def calls = get("/__test/calls")
     def last_call = calls.last
     def last_check = get("/__test/last-check")
+    # The body of the last call to +path+, as the fake received it.
+    def last_body(path) = calls.select { |c| c["path"] == path }.last&.fetch("body")
+    # The approval requests so far, with what the API took from each (riskLevel,
+    # deviceRiskRequestId, parentCorrelationId, passkeyCapable).
+    def requests = get("/__test/requests")
+    # A passkey of +user+ for passkey sign-in: its credential id ("cred-<user>").
+    def passkey(user) = post("/__test/passkey", { user: user })["credentialId"]
   end
 end
 

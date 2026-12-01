@@ -14,14 +14,23 @@ module Touchque
     # Starts an approval for +action+; never waits. A user with no phone linked gets the
     # linking QR ("enroll"); with enroll: false, {"state" => "enroll", "reason" => "enrollment_off"}.
     # +ip+ and +user_agent+ (the browser's) go with the push and with a linking QR.
-    def start(client, action, user, details: nil, reference_id: nil, ip: nil, user_agent: nil, enroll: true, browser_proof: nil, context: nil)
+    # device_risk_request_id: the page's Device risk identification as it came (touchque_request_id
+    # or X-Touchque-Device), sent whenever it is a String ("" says the page should have carried one
+    # and did not), cut to 64 characters. parent_correlation_id: the silent check (or passkey
+    # step-up) this push follows. passkey_capable: your page can run the passkey step for it.
+    # Raises RiskUnavailableError (retryable?, retry_after, case_code) when the risk check gave no
+    # verdict and the workspace refuses then; the guards answer it as 503 unavailable with retryAfter.
+    def start(client, action, user, details: nil, reference_id: nil, ip: nil, user_agent: nil, enroll: true, browser_proof: nil, context: nil,
+              device_risk_request_id: nil, parent_correlation_id: nil, passkey_capable: false)
       raise ConfigError, "start() needs the user id" if user.to_s.empty?
 
       norm = Details.normalize(details)
       norm = nil if norm.empty?
       begin
         res = client.login.request(user, type: action, reference_id: reference_id, client_ip: ip, user_agent: user_agent,
-                                         details: norm, browser_proof: browser_proof, context: context)
+                                         details: norm, browser_proof: browser_proof, context: context,
+                                         device_risk_request_id: device_risk_request_id, parent_correlation_id: parent_correlation_id,
+                                         passkey_capable: passkey_capable == true)
         canary = res.dig("canary", "url").is_a?(String) ? { "url" => res.dig("canary", "url") } : nil
         if res["requiresPasskey"]
           step = { "state" => "passkey_required", "requestId" => res["requestId"], "expiresAt" => res["expiresAt"], "details" => norm }.merge(why(res))
@@ -196,13 +205,18 @@ module Touchque
   # run(nil, ...) uses default_client (Touchque.client; set with default_client=); response(result)
   # gives the Rack-style answer to send.
   # Request headers the browser sends back: X-Touchque-Token, X-Touchque-Offline: 1,
-  # X-Touchque-Code (+ X-Touchque-Code-Type: totp), X-Touchque-Browser (silent sign-ins).
+  # X-Touchque-Code (+ X-Touchque-Code-Type: totp), X-Touchque-Browser (silent sign-ins),
+  # X-Touchque-Device (the page's Device risk identification; adapters that have the parsed
+  # body read its touchque_request_id field first).
   module Guard
     TOKEN_HEADER = "X-Touchque-Token"
     OFFLINE_HEADER = "X-Touchque-Offline"
     CODE_HEADER = "X-Touchque-Code"
     CODE_TYPE_HEADER = "X-Touchque-Code-Type"
     BROWSER_HEADER = "X-Touchque-Browser"
+    DEVICE_HEADER = "X-Touchque-Device"
+    # The form or JSON field the Device risk tag fills with the page's identification.
+    DEVICE_RISK_FIELD = "touchque_request_id"
 
     TOKEN_TTL_MS = 10 * 60 * 1000
     MAX_BROWSER_PROOF = 4096
@@ -230,14 +244,47 @@ module Touchque
 
     module_function
 
-    # The guard headers from a header getter (name => value or nil).
+    # The guard headers from a header getter (name => value or nil). device_risk is the
+    # X-Touchque-Device header as it came ("" included), else nil; adapters then apply their
+    # device_risk options with device_risk_input.
     def input_from_headers(get)
+      device = get.call(DEVICE_HEADER)
       {
         token: presence(get.call(TOKEN_HEADER)),
         offline: %w[1 true].include?(get.call(OFFLINE_HEADER)),
         code: presence(get.call(CODE_HEADER)),
-        code_type: presence(get.call(CODE_TYPE_HEADER))
+        code_type: presence(get.call(CODE_TYPE_HEADER)),
+        device_risk: device.is_a?(String) ? device : nil
       }
+    end
+
+    # The page's Device risk identification an adapter forwards (run's device_risk):
+    # - +source+ false: none;
+    # - +source+ callable: what +call+ gives for it (default: source.call), a String only;
+    # - otherwise the first non-empty String of +found+ (the parsed body's field first, then the
+    #   header), else "" when one of them was an empty String.
+    # With +required+ (the route's pages always carry the tag), an identification that is absent
+    # becomes "": the page should have carried one (device_identification_missing, measured only).
+    def device_risk_input(source, required, found, call: ->(fn) { fn.call })
+      return nil if source == false
+
+      value = if source.respond_to?(:call) || source.is_a?(Symbol)
+                own = call.call(source)
+                own.is_a?(String) ? own : nil
+              else
+                strings = found.call.select { |v| v.is_a?(String) }
+                strings.find { |v| !v.empty? } || (strings.empty? ? nil : "")
+              end
+      value.nil? && required == true ? "" : value
+    end
+
+    # The touchque_request_id field of a parsed body (a Hash or ActionController::Parameters).
+    def device_risk_field(body)
+      return nil unless body.respond_to?(:[]) && !body.is_a?(String) && !body.is_a?(Array)
+
+      body[DEVICE_RISK_FIELD]
+    rescue StandardError
+      nil
     end
 
     # +silent_sign_in+: false/nil (default), true, or { max_age_seconds: Integer >= 0 }.
@@ -276,7 +323,7 @@ module Touchque
     end
 
     # The headers for a result that is not an approval: Cache-Control: no-store,
-    # Retry-After when the step has one (423, 429) and, for status >= 400,
+    # Retry-After when the step has one (423, 429, and a 503 risk_unavailable) and, for status >= 400,
     # X-Touchque-State plus X-Touchque-Reason when the step has a reason. @touchque/web
     # rebuilds the step from them when a body has no "touchque" key; cross-origin pages
     # need them in Access-Control-Expose-Headers.
@@ -424,8 +471,17 @@ module Touchque
     # QR). Return nil or false to go on, or a result ({status:, body:}) to answer instead;
     # anything else fails closed (503 unavailable), so nothing starts. A relay charges the
     # user's budget there, since status_poll? exempted that poll.
+    # +device_risk+: the page's Device risk identification as it came (touchque_request_id or
+    # X-Touchque-Device). A new attempt sends it as device_risk_request_id on the push and on the
+    # silent check; polls start nothing and send nothing. "" says the page should have carried one
+    # and did not (measured only); nil: the page has no tag. The push after a silent check that
+    # asked names the check's correlationId as its parent_correlation_id.
+    # +passkey_capable+: your page can run the passkey step ("passkey_required", e.g. @touchque/web
+    # with the relay mounted): when the risk check asks for a phishing-resistant approval and the
+    # user has a passkey, the step is the passkey instead of a push. Default false.
     def run(client, user, action, details: nil, reference_id: nil, ip: nil, user_agent: nil, token: nil, offline: false,
-            code: nil, code_type: nil, enroll: true, browser_proof: nil, silent_sign_in: false, context: nil, before_start: nil)
+            code: nil, code_type: nil, enroll: true, browser_proof: nil, silent_sign_in: false, context: nil, before_start: nil,
+            device_risk: nil, passkey_capable: false)
       return unauthenticated if user.to_s.empty?
 
       client ||= default_client
@@ -570,15 +626,27 @@ module Touchque
 
         # Anything else (no or foreign token, enrollment finished, new attempt): start.
         proof = browser_proof.is_a?(String) && !browser_proof.empty? && browser_proof.length <= MAX_BROWSER_PROOF ? browser_proof : nil
+        device_risk_request_id = device_risk.is_a?(String) ? device_risk : nil
+        # The silent check's correlationId: the push that follows is the same sign-in.
+        parent_correlation_id = nil
         if proof && silent_on?(silent_sign_in)
-          silent = silent_approval(client, user, action, proof, ip, user_agent, silent_sign_in, context)
+          silent, parent_correlation_id = silent_approval(client, user, action, proof, ip, user_agent, silent_sign_in, context,
+                                                          device_risk_request_id)
           return { status: 200, approved: silent } if silent
         end
         issue.call(Steps.start(client, action, user, details: norm, reference_id: reference_id, ip: ip, user_agent: user_agent,
-                                                     enroll: enroll, browser_proof: proof, context: context))
+                                                     enroll: enroll, browser_proof: proof, context: context,
+                                                     device_risk_request_id: device_risk_request_id,
+                                                     parent_correlation_id: parent_correlation_id, passkey_capable: passkey_capable == true))
       rescue ConfigError => e
         Touchque.log :error, "[Touchque] #{e.message}"
         misconfigured
+      rescue RiskUnavailableError => e
+        # The risk check gave no verdict and the workspace refuses then: nothing reached the phone.
+        # Same answer as an outage, plus when to try again and the case code.
+        step = { "state" => "blocked", "reason" => "unavailable", "retryAfter" => e.retry_after }
+        step["caseCode"] = e.case_code if e.case_code
+        error(503, step, "unavailable", "Two-factor approval is temporarily unavailable.")
       rescue StandardError => e
         # Anything else (Touchque unreachable, an approval for another transaction, a bug)
         # fails closed with the contract's 503, never a bare 500.
@@ -602,23 +670,25 @@ module Touchque
       nil
     end
 
-    # Fails closed: only an answer of exactly prompt: false approves.
-    def silent_approval(client, user, action, proof, ip, user_agent, option, context)
+    # Fails closed: only an answer of exactly prompt: false approves. Returns [approval,
+    # correlation_id]: when the check asks, the check's correlationId for the push that follows.
+    def silent_approval(client, user, action, proof, ip, user_agent, option, context, device_risk_request_id = nil)
       max_age = option.is_a?(Hash) ? (option[:max_age_seconds] || option["max_age_seconds"]) : nil
       res = client.risk.check(user, type: action, client_ip: ip, user_agent: user_agent, browser_proof: proof,
-                                    max_age_seconds: max_age, context: context)
-      return nil unless res["prompt"] == false
+                                    max_age_seconds: max_age, context: context, device_risk_request_id: device_risk_request_id)
+      return [nil, res["correlationId"].is_a?(String) ? res["correlationId"] : nil] unless res["prompt"] == false
 
-      {
+      approval = {
         "requestId" => "silent", "user" => user, "action" => action,
         "assurance" => { "phishingResistant" => false, "method" => "silent" },
         "confirmedVia" => "SILENT", "approvalProof" => nil,
         # Nothing was sent to the phone; why Touchque let this known browser in.
         "reasons" => res["reasons"]
       }
+      [approval, nil]
     rescue StandardError => e
       Touchque.log :warn, "[Touchque] silent sign-in check failed, asking the phone: #{e.class}: #{e.message}"
-      nil
+      [nil, nil]
     end
 
     def presence(value)

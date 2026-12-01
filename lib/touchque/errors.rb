@@ -16,7 +16,7 @@ module Touchque
       super(message || @data["message"] || @data["error"] || "Touchque API error: HTTP #{status}")
     end
 
-    # Machine-readable error code, e.g. "device_not_linked".
+    # Machine-readable error code, e.g. "device_not_linked" (see ErrorCodes).
     def code
       @data["code"]
     end
@@ -26,7 +26,13 @@ module Touchque
       @data["error"]
     end
 
-    # Why a request was refused (offline codes, blocked requests).
+    # The request field a 400 +invalid_request+ names (e.g. "category"), or nil.
+    def field
+      @data["field"].is_a?(String) ? @data["field"] : nil
+    end
+
+    # Why a request was refused (offline codes, blocked requests). With code passkey_required or
+    # blocked: what lies behind it ("action": one of your Touchque Actions, "risk"...).
     def reason
       @data["reason"].is_a?(String) ? @data["reason"] : nil
     end
@@ -36,9 +42,14 @@ module Touchque
       @data["attemptsLeft"]
     end
 
-    # Seconds to wait before retrying (429 / 423).
+    # Seconds to wait before retrying (429 / 423, 503 risk_unavailable).
     def retry_after
       @data["retryAfter"]
+    end
+
+    # Whether the same call can succeed when tried again later (RiskUnavailableError).
+    def retryable?
+      false
     end
 
     # "Why?" case code of a refusal (+K7P-2QX+): show it to the user ("Tell your
@@ -52,11 +63,50 @@ module Touchque
       @data["route"]
     end
 
-    # The error for an answer: a FeatureError subclass for the three feature
-    # codes, else APIError.
+    # The error for an answer: RiskUnavailableError for risk_unavailable, a FeatureError
+    # subclass for the three feature codes, else APIError.
     def self.for(status, data = nil, message = nil)
+      if data.is_a?(Hash) && [data["code"], data["error"]].include?(ErrorCodes::RISK_UNAVAILABLE)
+        return RiskUnavailableError.new(status, data, message)
+      end
+
       klass = data.is_a?(Hash) ? FeatureError::BY_ERROR[data["error"]] : nil
       (klass || APIError).new(status, data, message)
+    end
+  end
+
+  # +code+ values of refusals a risk-aware integration branches on (APIError#code, and the
+  # "reason" of an offline code that was not approved). Others exist: treat a code you do not
+  # know as a refusal. New codes are added in minor versions.
+  module ErrorCodes
+    # 503: Touchque's risk check could not answer and your workspace's setting for that
+    # (riskCheckUnavailable) refuses this sign-in. Retryable: RiskUnavailableError.
+    RISK_UNAVAILABLE = "risk_unavailable"
+    # 403: your workspace accepts only a phone that proved it runs the genuine app (attestation) here.
+    PHONE_NOT_ATTESTED = "phone_not_attested"
+    # 403: only a passkey may approve this; reason "action" (one of your Touchque Actions) or "risk" (the risk check).
+    PASSKEY_REQUIRED = "passkey_required"
+    # 403: refused; reason says by what: "action" (one of your Touchque Actions), "risk", "geo_policy", "access_policy", "provisional"...
+    BLOCKED = "blocked"
+    # 400: requestedBy is for Touchque's own platform only; the SDKs never send it.
+    REQUESTED_BY_NOT_ALLOWED = "requested_by_not_allowed"
+  end
+
+  # Touchque's risk check could not answer and your workspace's "When the risk check cannot
+  # answer" setting (riskCheckUnavailable: refuse, or refuse for critical actions) refuses this
+  # sign-in (HTTP 503 risk_unavailable). Nothing was sent to the phone. Retryable: try again after
+  # +retry_after+ seconds; show +case_code+ if it keeps happening. An APIError, so existing
+  # +rescue+ blocks still catch it.
+  class RiskUnavailableError < APIError
+    # Seconds to wait before trying again (the API's retryAfter, else 30).
+    def retry_after
+      wait = @data["retryAfter"]
+      (wait.is_a?(Integer) || wait.is_a?(Float)) && wait.finite? && wait.positive? ? wait : 30
+    end
+
+    # Always true: the same call can succeed once the risk check answers again.
+    def retryable?
+      true
     end
   end
 

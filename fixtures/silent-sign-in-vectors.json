@@ -13,11 +13,11 @@
       "jwk": {
         "kty": "EC",
         "crv": "P-256",
-        "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-        "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+        "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+        "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
       },
-      "canonical": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4\",\"y\":\"ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao\"}",
-      "expected": "6Sg5H4nmoE2xqJIalKAyKyqOHhpVAXCNxp2oUeHDz90"
+      "canonical": "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw\",\"y\":\"vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4\"}",
+      "expected": "QHoLiKVnl4o9jsuIoGiQ5-Uj8gFnehhTHj8m0-ZPBEo"
     },
     "maxSkewSeconds": 300,
     "header": "X-Touchque-Browser",
@@ -29,13 +29,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310460,
         "audiences": [
@@ -52,13 +52,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": null,
@@ -68,7 +68,7 @@
       },
       {
         "name": "validHeaderEncoding",
-        "proof": "eyJ2IjoxLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJWcHFUMUFpS3ROb2JHUGNGTmdRME1iejcwM0tBMjFqcUVJVzVmaFNuNmE0IiwieSI6ImF5UjJIaFgwZENEcHRxZmtSRFJyODBKcS0xU0xnV1pfSGMtYjIxNXpFYW8ifSwiYXVkIjoiaHR0cHM6Ly9hcHAuZXhhbXBsZS5jb20iLCJpYXQiOjE3OTIzMTA0MDAsIm5vbmNlIjoicTNWdDBrWnA0eVdjOHhIZk4xc0piQSIsInNpZyI6IkJkRkZyY0JCVjRRQ2hSak12eDhrbDEySG5Sa0dzZHJDYTBUMXQ2QldXcVd4T3h6RkdsQjVJQUZFckpfZWpYN01OaGkxYXhaVFo2eHNxNFhXVVg5ck13In0",
+        "proof": "eyJ2IjoxLCJqd2siOnsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJOLWNmal9ZblppcVBMeHFzdGdmcmhhWUNZcm9pWV9SbVE0UjVPYzJEY0V3IiwieSI6InZMdXVfQkFBOUp5NmdxZVExZXJxSGo3NzVJbHhGVXJoTHlVcnJyU2VlWDQifSwiYXVkIjoiaHR0cHM6Ly9hcHAuZXhhbXBsZS5jb20iLCJpYXQiOjE3OTIzMTA0MDAsIm5vbmNlIjoicTNWdDBrWnA0eVdjOHhIZk4xc0piQSIsInNpZyI6IlFtMnNBYVZDVE9pbHZlM0pvOXBadWVZMHVsSVk4S19vZFpveGk0RFpPNURHX2hqZy1zbUVkcmpraHBPcDZVbllOZlpKRmlZY3lFZHJPSlVfRVZTOTFRIn0",
         "now": 1792310400,
         "audiences": [
           "https://app.example.com"
@@ -84,13 +84,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310100,
         "audiences": [
@@ -107,13 +107,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310701,
         "audiences": [
@@ -131,13 +131,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310099,
         "audiences": [
@@ -155,13 +155,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": [
@@ -179,13 +179,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "AAAAAAAAAAAAAAAAAAAAAA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": [
@@ -203,13 +203,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://evil.example",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": null,
@@ -225,13 +225,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "bPHj-zhzV4xClFJpi2L8yfLdTUnRRCcRCqZrpUy23Ec",
-            "y": "Lb7tj20quWb9lBRWIdnjURuRK1SfiM9GynwX2d0mEbg"
+            "x": "UJrGiO1WxqZKPHgtq22bW7y--yVVQdirfejLxPi8-Gc",
+            "y": "svN6AfF_fBBf1PSnFFlasiX5Z1Z7g-k28o_py9SNd4w"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": [
@@ -249,13 +249,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "MEUCIB4HIiCaiFNpMtP78FvH1TLYe4z07ckh4su5HdfJerf-AiEAmAFlFSBdn2ja5jQdBs2pimxbQnAKBhsIPyzNHdpdeuI"
+          "sig": "MEQCIBtBUgx095-pvvGDtD2gJi_MviTUMSu0HtqKBlOiNLt-AiBl2h7T-Eal1PBA3433LWXv6PYMLFH6CpkXAayEsudMcg"
         },
         "now": 1792310400,
         "audiences": [
@@ -273,13 +273,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-384",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": [
@@ -297,14 +297,14 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao",
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4",
             "d": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": [
@@ -322,13 +322,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "abc",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": [
@@ -346,13 +346,13 @@
           "jwk": {
             "kty": "EC",
             "crv": "P-256",
-            "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-            "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+            "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+            "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
           },
           "aud": "https://app.example.com",
           "iat": 1792310400,
           "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-          "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+          "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
         },
         "now": 1792310400,
         "audiences": [
@@ -382,13 +382,13 @@
         "jwk": {
           "kty": "EC",
           "crv": "P-256",
-          "x": "VpqT1AiKtNobGPcFNgQ0Mbz703KA21jqEIW5fhSn6a4",
-          "y": "ayR2HhX0dCDptqfkRDRr80Jq-1SLgWZ_Hc-b215zEao"
+          "x": "N-cfj_YnZiqPLxqstgfrhaYCYroiY_RmQ4R5Oc2DcEw",
+          "y": "vLuu_BAA9Jy6gqeQ1erqHj775IlxFUrhLyUrrrSeeX4"
         },
         "aud": "https://app.example.com",
         "iat": 1792310400,
         "nonce": "q3Vt0kZp4yWc8xHfN1sJbA",
-        "sig": "BdFFrcBBV4QChRjMvx8kl12HnRkGsdrCa0T1t6BWWqWxOxzFGlB5IAFErJ_ejX7MNhi1axZTZ6xsq4XWUX9rMw"
+        "sig": "Qm2sAaVCTOilve3Jo9pZueY0ulIY8K_odZoxi4DZO5DG_hjg-smEdrjkhpOp6UnYNfZJFiYcyEdrOJU_EVS91Q"
       },
       "now": 1792310400,
       "audiences": [
@@ -406,7 +406,7 @@
     }
   },
   "riskCheck": {
-    "description": "POST /risk/check answer -> the SDK result. Anything but prompt === false asks (fail closed).",
+    "description": "POST /risk/check answer -> the SDK result. Anything but prompt === false asks (fail closed). correlationId: kept only when it matches [A-Za-z0-9._:-]{8,128} (the next push sends it as parentCorrelationId), else null.",
     "cases": [
       {
         "name": "silent",
@@ -431,7 +431,8 @@
             "known_browser",
             "recent_approval"
           ],
-          "assurance": "high"
+          "assurance": "high",
+          "correlationId": null
         }
       },
       {
@@ -452,7 +453,8 @@
           "reasonCodes": [
             "new_browser"
           ],
-          "assurance": "normal"
+          "assurance": "normal",
+          "correlationId": null
         }
       },
       {
@@ -473,7 +475,8 @@
           "reasonCodes": [
             "risk_signal"
           ],
-          "assurance": "low"
+          "assurance": "low",
+          "correlationId": null
         }
       },
       {
@@ -494,7 +497,8 @@
           "reasonCodes": [
             "silent_mode_shadow"
           ],
-          "assurance": "high"
+          "assurance": "high",
+          "correlationId": null
         }
       },
       {
@@ -506,7 +510,8 @@
         "expected": {
           "prompt": true,
           "reasonCodes": [],
-          "assurance": "high"
+          "assurance": "high",
+          "correlationId": null
         }
       },
       {
@@ -519,7 +524,8 @@
         "expected": {
           "prompt": true,
           "reasonCodes": [],
-          "assurance": "high"
+          "assurance": "high",
+          "correlationId": null
         }
       },
       {
@@ -531,7 +537,46 @@
         "expected": {
           "prompt": true,
           "reasonCodes": [],
-          "assurance": "normal"
+          "assurance": "normal",
+          "correlationId": null
+        }
+      },
+      {
+        "name": "correlationId",
+        "response": {
+          "prompt": true,
+          "assurance": "normal",
+          "silentMode": "enforce",
+          "correlationId": "6f1c2a9e-4b7d-4e21-9c3a-0d5e8f7a1b2c",
+          "reasons": [
+            {
+              "code": "new_browser",
+              "text": "This browser has not been approved on the phone for this account"
+            }
+          ]
+        },
+        "expected": {
+          "prompt": true,
+          "reasonCodes": [
+            "new_browser"
+          ],
+          "assurance": "normal",
+          "correlationId": "6f1c2a9e-4b7d-4e21-9c3a-0d5e8f7a1b2c"
+        }
+      },
+      {
+        "name": "correlationIdMalformed",
+        "response": {
+          "prompt": true,
+          "assurance": "normal",
+          "correlationId": "not ok!",
+          "reasons": []
+        },
+        "expected": {
+          "prompt": true,
+          "reasonCodes": [],
+          "assurance": "normal",
+          "correlationId": null
         }
       }
     ]

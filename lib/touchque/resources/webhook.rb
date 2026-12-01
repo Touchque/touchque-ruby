@@ -126,6 +126,11 @@ module Touchque
       # now (0 disables it). replay_cache: a second delivery of the same jti raises
       # WebhookReplayError (answer 200, don't run your side effects again).
       #
+      # A login result carries "riskLevel": how risky Touchque's risk engine found the request,
+      # in one word (low, medium, high, critical, unknown or unavailable; absent from older
+      # servers). "riskScore" next to it is a capped sum of the risk flags' weights, not a
+      # probability: compare "riskLevel" instead.
+      #
       # A string may hold an unpaired UTF-16 surrogate (a user store request carries whatever
       # password a customer typed), which JavaScript's JSON.stringify writes as an escape such
       # as "\ud800": the signature is checked over the body as sent, and the payload comes back

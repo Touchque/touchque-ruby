@@ -116,6 +116,14 @@ module Touchque
   #                    session here; info: {"externalUsername", "requestId", "via"}
   #                    (via: login, passkey, offline, offline-totp, silent).
   #   silent_sign_in   true or { max_age_seconds: }: a known browser with nothing new skips the push.
+  #   device_risk      the page's Device risk identification, forwarded by /login (the push and
+  #                    the silent check) and /passkey/authenticate/verify. Default: the JSON body's
+  #                    touchque_request_id, then the X-Touchque-Device header (@touchque/web sends
+  #                    it). false forwards nothing; a callable ->(req) is your own source. The
+  #                    offline routes need none: Touchque links the push's.
+  #   device_risk_required  your sign-in pages always carry the Device risk tag: a request
+  #                    without the identification is sent as "" (measured only).
+  # /login also says passkeyCapable: the relay's /passkey/login routes run the passkey step.
   class RelayHandler
     POLLS_PER_ATTEMPT = 10
     PASSKEY_ENROLL_ACTION = "PASSKEY_ENROLL"
@@ -135,8 +143,12 @@ module Touchque
     end
 
     def initialize(client, get_user_id:, get_login_user: nil, rate_limit: {}, allow_offline_without_first_factor: false,
-                   action_type: "LOGIN", get_details: nil, on_authenticated: nil, silent_sign_in: false)
+                   action_type: "LOGIN", get_details: nil, on_authenticated: nil, silent_sign_in: false,
+                   device_risk: nil, device_risk_required: false)
       raise ArgumentError, "RelayHandler: get_user_id must be callable" unless get_user_id.respond_to?(:call)
+      unless device_risk.nil? || device_risk == false || device_risk.respond_to?(:call)
+        raise ArgumentError, "RelayHandler: device_risk must be false or callable"
+      end
 
       Guard.assert_silent_sign_in!(silent_sign_in, "RelayHandler")
       @tq = client
@@ -146,6 +158,8 @@ module Touchque
       @on_authenticated = on_authenticated
       @action_type = action_type
       @silent_sign_in = silent_sign_in
+      @device_risk = device_risk
+      @device_risk_required = device_risk_required == true
       @limiter = rate_limit == false ? nil : FixedWindowLimiter.new(**(rate_limit || {}))
       @offline_enabled = !get_login_user.nil? || allow_offline_without_first_factor == true
       return if get_login_user || self.class.warned
@@ -243,7 +257,9 @@ module Touchque
                                                   token: input[:token], offline: input[:offline], code: input[:code], code_type: input[:code_type],
                                                   # Pre-auth: a typed username proves nothing, so no linking QR unless get_login_user ties this route to the password step.
                                                   enroll: !@get_login_user.nil?, browser_proof: proof, silent_sign_in: @silent_sign_in,
-                                                  before_start: before_start)
+                                                  before_start: before_start, device_risk: device_risk(ctx, input),
+                                                  # @touchque/web runs the passkey step through this relay's /passkey/login routes.
+                                                  passkey_capable: true)
       return refused if refused
       return guard_response(result) unless result[:approved]
 
@@ -349,7 +365,9 @@ module Touchque
       limited = allow(ctx, "passkey-verify")
       return limited if limited
 
-      r = @tq.webauthn.primary_verify(body_string(ctx[:body], "attemptId"), body_hash(ctx[:body], "response"))
+      r = @tq.webauthn.primary_verify(body_string(ctx[:body], "attemptId"), body_hash(ctx[:body], "response"),
+                                      client_ip: ctx[:ip].empty? ? nil : ctx[:ip], user_agent: ctx[:user_agent],
+                                      device_risk_request_id: device_risk(ctx, Guard.input_from_headers(ctx[:header])))
       if r["success"]
         res = RelayResponse.new(200)
         @on_authenticated&.call(ctx[:req], res, { "externalUsername" => r["externalUsername"], "requestId" => r["requestId"], "via" => "passkey" })
@@ -416,7 +434,8 @@ module Touchque
       return limited if limited
 
       result = Guard.run(@tq, user_id, PASSKEY_ENROLL_ACTION, ip: ctx[:ip].empty? ? nil : ctx[:ip], user_agent: ctx[:user_agent],
-                                                             token: input[:token], offline: input[:offline], code: input[:code], code_type: input[:code_type], enroll: false)
+                                                             token: input[:token], offline: input[:offline], code: input[:code], code_type: input[:code_type], enroll: false,
+                                                             device_risk: device_risk(ctx, input))
       return guard_response(result) unless result[:approved]
 
       RelayResponse.new(200, @tq.webauthn.register_options(user_id, discoverable: true, approval_request_id: result[:approved]["requestId"]))
@@ -456,6 +475,13 @@ module Touchque
       RelayResponse.new(200, @tq.webauthn.delete_credential(id, external_username: user_id))
     rescue StandardError => e
       relay_error(e)
+    end
+
+    # The page's Device risk identification: the JSON body's touchque_request_id, then the
+    # X-Touchque-Device header (input[:device_risk]), or the handler's own device_risk source.
+    def device_risk(ctx, input)
+      Guard.device_risk_input(@device_risk, @device_risk_required, -> { [ctx[:body][Guard::DEVICE_RISK_FIELD], input[:device_risk]] },
+                              call: ->(fn) { fn.call(ctx[:req]) })
     end
 
     def user_id(ctx)

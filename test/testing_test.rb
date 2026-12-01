@@ -188,6 +188,25 @@ class TestingTest < Minitest::Test
     assert_same FakeTouchque, Touchque::Testing::FakeClient
   end
 
+  def test_action_type_category
+    tq = FakeTouchque.new
+    assert_equal %w[sign_in payment transfer account security data_access admin other], Touchque::Resources::ActionTypes::CATEGORIES
+    assert_nil tq.action_types.define("EXPORT")["category"]
+    assert_equal "data_access", tq.action_types.define("EXPORT", category: " Data_Access ")["category"]
+    assert_equal "data_access", tq.action_types.define("EXPORT", name: "Export data")["category"], "left out keeps it"
+    assert_equal ["data_access"], tq.action_types.list.map { |t| t["category"] }
+    assert_equal "payment", tq.action_types.define("EXPORT", category: :payment)["category"]
+    assert_nil tq.action_types.define("EXPORT", category: nil)["category"], "nil clears it"
+    assert_equal [nil], tq.action_types.list.map { |t| t["category"] }
+
+    ["shopping", 7, %w[payment]].each do |value|
+      error = assert_raises(Touchque::APIError) { tq.action_types.define("EXPORT", category: value) }
+      assert_equal [400, "invalid_request", "category"], [error.status, error.code, error.field]
+      assert_match(/category must be one of sign_in, payment/, error.message)
+    end
+    assert_nil tq.action_types.list.first["category"], "a refused define changes nothing"
+  end
+
   # The client Touchque.client holds now, without building one.
   def current_client = Touchque.instance_variable_get(:@client)
 
@@ -212,5 +231,27 @@ class TestingTest < Minitest::Test
     tq.uninstall
     tq.uninstall # twice is harmless
     assert_client_is previous
+  end
+
+  def test_answers_carry_the_risk_level_and_each_silent_check_its_own_correlation_id
+    tq = FakeTouchque.new
+    sent = tq.login.request("jane@acme.com")
+    assert_equal %w[low low low], [sent["riskLevel"], tq.requests.last["riskLevel"], tq.login.status(sent["requestId"])["riskLevel"]]
+    tq.number_match = true
+    assert_equal "medium", tq.login.request("jane@acme.com")["riskLevel"]
+    tq.risk_level = "high"
+    assert_equal "high", tq.login.request("jane@acme.com")["riskLevel"]
+
+    first = tq.risk.check("jane@acme.com")
+    second = tq.risk.check("jane@acme.com")
+    refute_equal first["correlationId"], second["correlationId"]
+    tq.login.request("jane@acme.com", parent_correlation_id: first["correlationId"], device_risk_request_id: "")
+    assert_equal [first["correlationId"], ""], tq.calls.last["body"].values_at("parentCorrelationId", "deviceRiskRequestId")
+    assert_equal "00000000-0000-4000-8000-000000000004", tq.requests.last["id"] # checks do not move request ids
+
+    ch = tq.offline.challenge("jane@acme.com")
+    assert_equal %w[QRC-2QX high], ch.values_at("caseCode", "riskLevel")
+    ok = tq.offline.verify_totp("jane@acme.com", tq.totp_code)
+    assert_equal [true, "TTP-2QX", "high"], ok.values_at("approved", "caseCode", "riskLevel")
   end
 end
