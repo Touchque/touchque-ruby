@@ -52,10 +52,21 @@ module Touchque
       false
     end
 
-    # "Why?" case code of a refusal (+K7P-2QX+): show it to the user ("Tell your
-    # support team: K7P-2QX"); your team opens the decision by it in the dashboard.
+    # The code to show the user ("Tell support: OR-7K2P-9QXM"): a refusal's "Why?" case
+    # code (+K7P-2QX+), or a 5xx error's case code (+TQ-...+, +OR-...+); your team opens it
+    # in the dashboard. nil when the answer has none.
     def case_code
       @data["caseCode"].is_a?(String) ? @data["caseCode"] : nil
+    end
+
+    # The call's X-Request-Id (Touchque's answer header, else the body's, else the one
+    # sent): log it; your team can search it in the dashboard.
+    attr_reader :request_id
+
+    # @api private: sets the call's X-Request-Id; returns self.
+    def with_request_id(request_id)
+      @request_id = request_id
+      self
     end
 
     # Where to send the person instead (help desk: +never_locked_out+).
@@ -158,7 +169,11 @@ module Touchque
   # The request never reached Touchque (DNS, connection refused, timeout). Unlike
   # APIError, generally safe to retry.
   class NetworkError < Error
-    def initialize(message)
+    # The X-Request-Id the SDK sent, when the request got that far: log it.
+    attr_reader :request_id
+
+    def initialize(message, request_id: nil)
+      @request_id = request_id
       super("Touchque: network request failed: #{message}")
     end
   end

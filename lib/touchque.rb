@@ -3,6 +3,7 @@
 require_relative "touchque/version"
 require_relative "touchque/errors"
 require_relative "touchque/util"
+require_relative "touchque/request_id"
 require_relative "touchque/http"
 require_relative "touchque/crypto"
 require_relative "touchque/approvals"

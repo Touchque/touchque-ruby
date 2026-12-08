@@ -12,6 +12,12 @@
 //   node testing/fake-touchque-api.mjs   → prints {"port":NNNN} on stdout
 //   API key: tq_test_key   API secret: test_secret
 //
+// Request ids, like the API: every answer carries `X-Request-Id`, the caller's own when it is
+// 1-64 of [A-Za-z0-9._-], else a new `fk_` id. GET /__test/request-ids lists
+// { method, path, requestId } (the header as sent, or null) of every signed call.
+// /__test/opts { serverError: true } answers every signed call 500
+// { error: 'internal_error', message, caseCode: 'OR-7K2P-9QXM', requestId }, as the API's 5xx does.
+//
 // Feature gate: /__test/opts { featureRefused: 'feature_not_in_plan' | 'feature_read_only' | 'feature_off',
 // feature } makes every signed call answer 403 { error, feature, message } until it is set to null.
 // Touchque Login: /identity/* answers signed calls with { ok: true } (lists, jobs: their shapes).
@@ -99,7 +105,7 @@ const API_SECRET = 'test_secret';
 let state;
 function reset() {
   state = {
-    requests: [], linked: new Set(), pending: new Set(), calls: [], opts: {}, seq: 0,
+    requests: [], linked: new Set(), pending: new Set(), calls: [], opts: {}, seq: 0, requestIds: [],
     actions: new Map([['LOGIN', { critical: false }], ['SEND_MONEY', { critical: true }], ['PASSKEY_ENROLL', { critical: true }]]),
     usedEnrollApprovals: new Set(),
     challenges: new Map(), usedNonces: new Set(), devicePacks: new Map(),
@@ -314,6 +320,7 @@ route('POST', '/__test/qr-decline', (req, res, b) => {
 });
 route('GET', '/__test/qr-pairings', (req, res) => send(res, 200, [...state.qrPairings.values()]));
 route('GET', '/__test/calls', (req, res) => send(res, 200, state.calls));
+route('GET', '/__test/request-ids', (req, res) => send(res, 200, state.requestIds));
 // The requests so far ({ id, user, type, status, reply, riskLevel, deviceRiskRequestId, parentCorrelationId,
 // passkeyCapable }): a test approves one person's by id, and reads what the API took from a request.
 route('GET', '/__test/requests', (req, res) => send(res, 200, state.requests.map((r) => ({
@@ -2013,7 +2020,12 @@ route('PUT', '/identity/.+', identityEcho);
 route('PATCH', '/identity/.+', identityEcho);
 route('DELETE', '/identity/.+', identityEcho);
 
+const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
+
 const server = http.createServer((req, res) => {
+  const sentId = req.headers['x-request-id'];
+  const requestId = typeof sentId === 'string' && REQUEST_ID.test(sentId) ? sentId : `fk_${crypto.randomBytes(8).toString('hex')}`;
+  res.setHeader('X-Request-Id', requestId);
   let raw = '';
   req.on('data', (c) => { raw += c; });
   req.on('end', () => {
@@ -2038,6 +2050,10 @@ const server = http.createServer((req, res) => {
       const bad = verifySignature(req, raw);
       if (bad) return send(res, 401, { code: bad, error: bad });
       state.calls.push({ method: req.method, path, url: req.url, body });
+      state.requestIds.push({ method: req.method, path, requestId: typeof sentId === 'string' ? sentId : null });
+      if (state.opts.serverError) {
+        return send(res, 500, { error: 'internal_error', message: 'Something went wrong on our side.', caseCode: 'OR-7K2P-9QXM', requestId });
+      }
       // The feature gate (opts { featureRefused, feature }): every signed call answers it, as the API does.
       if (state.opts.featureRefused) {
         return send(res, 403, { error: state.opts.featureRefused, feature: state.opts.feature || 'device_risk', message: FEATURE_MESSAGES[state.opts.featureRefused] || 'Refused.' });

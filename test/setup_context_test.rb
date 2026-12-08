@@ -297,6 +297,7 @@ class SetupContextApiTest < FakeApiTest
       a = refusal.call(tq, secret)
       b = refusal.call(fake, secret)
       assert_equal [a.status, a.data], [b.status, b.data], secret.inspect
+      assert_match(/\Arq_/, b.request_id)
     end
     last = "parity#{BROWSERS.size - 1}@acme.com" # the shared fake's newest "S"
     api.link(last)

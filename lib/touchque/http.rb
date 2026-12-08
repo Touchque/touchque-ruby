@@ -16,7 +16,8 @@ module Touchque
 
     attr_reader :base_url, :api_secret
 
-    def initialize(api_key:, api_secret:, base_url:, timeout:)
+    def initialize(api_key:, api_secret:, base_url:, timeout:, request_id: nil)
+      @request_id = request_id
       @api_key = api_key
       @api_secret = api_secret
       @base_url = base_url
@@ -78,6 +79,8 @@ module Touchque
       klass = { "GET" => Net::HTTP::Get, "POST" => Net::HTTP::Post, "PUT" => Net::HTTP::Put,
                 "PATCH" => Net::HTTP::Patch, "DELETE" => Net::HTTP::Delete }.fetch(method)
       req = klass.new(@uri.path.chomp("/") + path_with_query)
+      request_id = RequestId.outgoing(@request_id)
+      req[RequestId::HEADER] = request_id
       req["x-api-key"] = @api_key
       req["x-signature"] = self.class.sign(@api_secret, method, path_with_query, body_text, timestamp, nonce)
       req["x-timestamp"] = timestamp
@@ -88,7 +91,7 @@ module Touchque
         req["Content-Type"] = "application/json"
         req.body = body_text
       end
-      res = perform(req)
+      res = perform(req, request_id)
       text = res.body.to_s.dup.force_encoding("UTF-8")
       status = res.code.to_i
       return text if raw && status < 300
@@ -99,16 +102,17 @@ module Touchque
         if data["retryAfter"].nil? && res["Retry-After"].to_s.match?(/\A\d+\z/)
           data["retryAfter"] = res["Retry-After"].to_i
         end
+        answered = RequestId.answered(res[RequestId::HEADER], data, request_id, status)
         if status < 400
           # An API endpoint never redirects; one that does is not Touchque's.
-          raise APIError.new(status, data, "Touchque: unexpected redirect (HTTP #{status}); redirects are never followed.")
+          raise APIError.new(status, data, "Touchque: unexpected redirect (HTTP #{status}); redirects are never followed.").with_request_id(answered)
         end
-        raise APIError.for(status, data)
+        raise APIError.for(status, data).with_request_id(answered)
       end
       data.nil? ? {} : data
     end
 
-    def perform(req)
+    def perform(req, request_id = nil)
       http = Net::HTTP.new(@uri.host, @uri.port)
       http.use_ssl = @uri.scheme == "https"
       http.open_timeout = @timeout
@@ -116,12 +120,12 @@ module Touchque
       http.write_timeout = @timeout if http.respond_to?(:write_timeout=)
       res = http.request(req)
       if res["Content-Length"].to_i > MAX_RESPONSE_BYTES || res.body.to_s.bytesize > MAX_RESPONSE_BYTES
-        raise NetworkError, "the answer is larger than 10 MB"
+        raise NetworkError.new("the answer is larger than 10 MB", request_id: request_id)
       end
 
       res
     rescue *NETWORK_ERRORS => e
-      raise NetworkError, e.message
+      raise NetworkError.new(e.message, request_id: request_id)
     end
   end
 end

@@ -555,7 +555,7 @@ module Touchque
           status, data = @fake.__send__(:answer, method, path_with_query, sent)
           text = Util.json(data)
           return text if raw && status < 300
-          raise APIError.for(status, JSON.parse(text)) if status >= 300
+          raise APIError.for(status, JSON.parse(text)).with_request_id(RequestId.outgoing(@request_id)) if status >= 300
 
           JSON.parse(text)
         end

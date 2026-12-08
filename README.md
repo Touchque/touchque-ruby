@@ -841,6 +841,28 @@ the answers of the offline QR and code, passkey sign-in and `recovery.start`.
 `Touchque::NetworkError` at the call site; on 429 / 423 and `Touchque::RiskUnavailableError` wait
 `retry_after` seconds. The client never follows redirects and refuses plain `http://` except for localhost.
 
+### Case codes and request ids
+
+Every `Touchque::APIError` carries two ids, 5xx errors included:
+
+- `err.case_code`: the code to show your end user, e.g. "Something went wrong. Tell support: OR-7K2P-9QXM". A 5xx
+  answer carries an error case code (`TQ-…` or `OR-…`); a refusal carries its "Why?" code (`K7P-2QX`). It may be nil.
+- `err.request_id`: the call's `X-Request-Id`. Log it with your own error.
+
+Your team can search both in the Touchque dashboard (Reports → Errors). Every API request sends `X-Request-Id`:
+`Touchque::Client.new(request_id: -> { Current.request_id })` reuses your own id (1-64 of `A-Z a-z 0-9 . _ -`; in Rails,
+`request.request_id` saved in `Current`), otherwise the SDK sends `rq_` and 16 random characters. A
+`Touchque::NetworkError` carries the `request_id` it sent.
+
+```ruby
+begin
+  tq.login.request(username)
+rescue Touchque::APIError => e
+  Rails.logger.error("Touchque call failed request_id=#{e.request_id} case_code=#{e.case_code}")
+  message = e.case_code ? "Tell support: #{e.case_code}" : "Please try again."
+end
+```
+
 ## Logging
 
 The SDK writes nothing to `$stderr` on its own. To see its own problems (a misconfigured guard, a failed `on_challenge`, a relay without `get_login_user`), set a logger: `Touchque.logger = Logger.new($stdout)` (or any `Logger`). In Rails the Railtie sets it to `Rails.logger` when your app set none; set your own in an initializer (`nil` for none). Lines carry an error's class and message, never the request.
